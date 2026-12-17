@@ -44,6 +44,7 @@ private:
 
     Match search (const History&, int64_t now, double from, double to, double favoured, float fussy) const noexcept;
     float fitOf (const Ring&, int64_t a, int64_t b, int count) const noexcept;
+    double clearOf (double since) const noexcept;
     void hop (double jump, float fit, double fadeSamples) noexcept;
     void steerLive (const History&, const Attacks&, int64_t now, float speed) noexcept;
     void steerStudio (const History&, const Attacks&, int64_t now, float speed) noexcept;

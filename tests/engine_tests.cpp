@@ -22,14 +22,23 @@ void check (bool ok, const std::string& what)
 using Audio = std::vector<float>;
 constexpr double pi = 3.14159265358979323846;
 
-// A plucked string: partials that fade, the high ones faster, and the click of a pick.
-void pluck (Audio& a, double rate, double hz, double at, double level = 0.15, double length = 10.0)
+// The standard library's own distributions give different numbers on different systems.
+// These don't, so a test that passes on one passes on all.
+struct Dice
 {
-    std::mt19937 r ((unsigned) (hz * 10.0));
-    std::uniform_real_distribution<double> phase (0.0, 2.0 * pi);
+    explicit Dice (unsigned seed) : r (seed) {}
+    double even() { return (double) r() / 4294967296.0; }
+    double bell() { return std::sqrt (-2.0 * std::log (even() + 1.0e-12)) * std::cos (2.0 * pi * even()); }
+    std::mt19937 r;
+};
+
+// A plucked string: partials that fade, the high ones faster, and the click of a pick.
+void pluck (Audio& a, double rate, double hz, double at, double level = 0.15, double length = 10.0, unsigned seed = 1)
+{
+    Dice dice (seed * 7919u + (unsigned) (hz * 10.0));
     for (int k = 1; k * hz < 8000.0; ++k)
     {
-        const double p = phase (r), amount = level * std::abs (std::sin (k * 0.44) * std::sin (k * 0.28)) / std::pow (k, 1.1) * 2.0, fade = 4.0 / (1.0 + k * hz / 900.0);
+        const double p = 2.0 * pi * dice.even(), amount = level * std::abs (std::sin (k * 0.44) * std::sin (k * 0.28)) / std::pow (k, 1.1) * 2.0, fade = 4.0 / (1.0 + k * hz / 900.0);
         for (size_t i = (size_t) (at * rate); i < a.size(); ++i)
         {
             const double t = (double) i / rate - at;
@@ -38,10 +47,9 @@ void pluck (Audio& a, double rate, double hz, double at, double level = 0.15, do
             a[i] += (float) (amount * (1.0 - std::exp (-t / 0.001)) * std::exp (-6.9 * t / fade) * std::sin (2.0 * pi * k * hz * t + p));
         }
     }
-    std::normal_distribution<double> n (0.0, 1.0);
     for (int i = 0; i < (int) (0.006 * rate); ++i)
         if ((size_t) (at * rate) + (size_t) i < a.size())
-            a[(size_t) (at * rate) + (size_t) i] += (float) (level * 0.4 * n (r) * std::exp (-i / (0.0012 * rate)));
+            a[(size_t) (at * rate) + (size_t) i] += (float) (level * 0.4 * dice.bell() * std::exp (-i / (0.0012 * rate)));
 }
 
 Audio run (const Audio& in, double rate, const std::function<Controls (double)>& at, int block = 256, Audio* right = nullptr)
@@ -189,39 +197,60 @@ int main()
             difference = std::max (difference, (double) std::abs (off[i] - a3[i - (size_t) delay]));
         check (difference < 1.0e-6, std::string ("switched off, ") + nameOf (timing) + ": untouched, " + std::to_string (delay) + " samples later");
     }
+    // Picks, many of them, because whether one goes wrong can come down to chance.
+    const auto brightness = [] (const Audio& a, int i)
+    {
+        double v = 0.0;
+        for (int k = 0; k < 48; ++k)
+            v += std::abs (a[(size_t) (i + k)] - 3.0 * a[(size_t) (i + k - 1)] + 3.0 * a[(size_t) (i + k - 2)] - a[(size_t) (i + k - 3)]);
+        return v;
+    };
+    const auto brightest = [&] (const Audio& a, double from, double to)
+    {
+        std::pair<double, int> best { 0.0, 0 };
+        for (int i = (int) (from * rate); i < (int) (to * rate); ++i)
+            best = std::max (best, { brightness (a, i), i });
+        return best;
+    };
     for (const auto sound : { Sound::classic, Sound::chords })
     {
-        Audio two ((size_t) (rate * 1.6));
-        pluck (two, rate, 196.0, 0.2, 0.15, 0.55);
-        pluck (two, rate, 293.7, 0.75);
         Engine e;
         e.prepare (rate, 1);
-        const int delay = e.latency (Timing::studio);
-        const auto moment = [&] (const Audio& a, double near)
-        {
-            // When the click of the pick peaks.
-            double best = 0.0;
-            int at = 0;
-            for (int i = (int) ((near - 0.03) * rate); i < (int) ((near + 0.03) * rate); ++i)
-            {
-                double v = 0.0;
-                for (int k = 0; k < 48; ++k)
-                    v += std::abs (a[(size_t) (i + k)] - 2.0 * a[(size_t) (i + k - 1)] + a[(size_t) (i + k - 2)]);
-                if (v > best)
-                {
-                    best = v;
-                    at = i;
-                }
-            }
-            return at;
-        };
+        const double delay = e.latency (Timing::studio) / rate;
         double worst = 0.0;
-        for (const int s : { 0, 1, 3, 5, 7 })
-        {
-            const auto out = run (two, rate, [&] (double) { return with (s, sound, Timing::studio, 1.0f); });
-            worst = std::max (worst, std::abs (moment (out, 0.75 + delay / rate) - delay - moment (two, 0.75)) / rate * 1000.0);
-        }
+        for (unsigned seed = 1; seed <= 8; ++seed)
+            for (const int s : { 0, 1, 3, 5, 7 })
+            {
+                Audio two ((size_t) (rate * 1.2));
+                pluck (two, rate, 196.0, 0.2, 0.15, 0.55, seed);
+                pluck (two, rate, 293.7, 0.75, 0.15, 10.0, seed);
+                const auto out = run (two, rate, [&] (double) { return with (s, sound, Timing::studio, 1.0f); });
+                const double meant = brightest (two, 0.72, 0.78).second / rate + delay, found = brightest (out, 0.72 + delay, 0.78 + delay).second / rate;
+                worst = std::max (worst, std::abs (found - meant) * 1000.0);
+            }
         check (worst < 4.0, std::string (nameOf (sound)) + " Studio: picks sound on time, within " + std::to_string (worst).substr (0, 3) + " ms");
+
+        for (const auto timing : timings)
+        {
+            double loudest = 0.0;
+            for (unsigned seed = 1; seed <= 8; ++seed)
+                for (const int s : { 0, 1, 2, 5, 7 })
+                {
+                    // A dull note under a bright click, so that a second click has nothing to hide behind.
+                    Audio one ((size_t) (rate * 0.7), 0.0f);
+                    Dice dice (seed);
+                    for (size_t i = (size_t) (0.2 * rate); i < one.size(); ++i)
+                    {
+                        const double t = (double) i / rate - 0.2;
+                        one[i] = (float) (0.12 * (1.0 - std::exp (-t / 0.004)) * std::exp (-2.0 * t) * std::sin (2.0 * pi * 196.0 * t + seed) + (t < 0.01 ? 0.1 * dice.bell() * std::exp (-t / 0.0012) : 0.0));
+                    }
+                    const auto out = run (one, rate, [&] (double) { return with (s, sound, timing, 1.0f); });
+                    const auto first = brightest (out, 0.19 + (timing == Timing::studio ? delay : 0.0), 0.23 + (timing == Timing::studio ? delay : 0.0));
+                    const double after = first.second / rate + 0.006 + 0.006 / ratioOf (settings[(size_t) s].toeDown);
+                    loudest = std::max (loudest, brightest (out, after, after + 0.06).first / first.first);
+                }
+            check (decibels (loudest) < -20.0, std::string (nameOf (sound)) + " " + nameOf (timing) + ": a pick sounds once, anything after it is " + std::to_string ((int) -decibels (loudest)) + " dB down");
+        }
     }
 
     // Toe up is the note you played.

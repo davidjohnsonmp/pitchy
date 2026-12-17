@@ -131,6 +131,9 @@ Splicer::Match Splicer::search (const History& h, int64_t now, double from, doub
     return best;
 }
 
+// How far after a pick it is safe to land: past its noise if there is room, or else just past it.
+double Splicer::clearOf (double since) const noexcept { return std::clamp (since - ms (2.6), ms (0.4), ms (3.5)); }
+
 void Splicer::hop (double jump, float fit, double fadeSamples) noexcept
 {
     leaving = position;
@@ -181,7 +184,7 @@ void Splicer::steerLive (const History& h, const Attacks& attacks, int64_t now, 
         double longest = ms (18.0);
         const double since = position - (double) attacks.last ((int64_t) position);
         if (since > ms (2.6))
-            longest = std::min (longest, since - ms (0.4));
+            longest = std::min (longest, since - clearOf (since));
         auto m = search (h, now, -longest, -ms (2.2), -ms (9.0), 0.004f);
         if (m.fit < 0.85f && since > ms (28.0))
         {
@@ -243,8 +246,7 @@ void Splicer::steerStudio (const History& h, const Attacks& attacks, int64_t now
     if (drift > 0.0)
     {
         const double since = position - (double) attacks.last ((int64_t) position);
-        if (since < longest + ms (0.4))
-            longest = since - ms (0.4);
+        longest = std::min (longest, since - clearOf (since));
         if (longest < shortest)
         {
             if (over < swing)

@@ -8,6 +8,10 @@
 
 #include <cstdio>
 
+#if JUCE_MAC
+ #include <CoreFoundation/CoreFoundation.h>
+#endif
+
 namespace
 {
 int failures = 0;
@@ -272,8 +276,12 @@ int main (int argc, char** argv)
         Processor p;
         p.prepareToPlay (48000.0, 512);
         set (p, ids::timing, 1.0f);
+       #if JUCE_MAC
+        CFRunLoopRunInMode (kCFRunLoopDefaultMode, 0.3, false);   // a command-line program has no application to run
+       #else
         juce::MessageManager::callAsync ([] { juce::MessageManager::getInstance()->stopDispatchLoop(); });
         juce::MessageManager::getInstance()->runDispatchLoop();
+       #endif
         check (p.getLatencySamples() > 4000, "switching to Studio tells Logic about its delay, " + juce::String (p.getLatencySamples()) + " samples");
     }
 

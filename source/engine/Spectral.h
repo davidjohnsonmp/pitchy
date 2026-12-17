@@ -54,6 +54,7 @@ private:
     int lookAhead (int) const noexcept;
     void look (int) noexcept;
     double holdFor (float speed) const noexcept;
+    int pickNoise() const noexcept;
     int tailLength() const noexcept;
 
     double rate = 48000.0;

@@ -87,6 +87,8 @@ void Spectral::prepare (double sampleRate, int channelCount)
 
 // How much of a pick to copy before the frames take over.
 double Spectral::holdFor (float speed) const noexcept { return std::min (studio ? 0.0215 : 0.018, 0.040 * (double) speed) * rate; }
+// And how much of one is noise rather than note.
+int Spectral::pickNoise() const noexcept { return (int) (0.005 * rate); }
 int Spectral::tailLength() const noexcept { return studio ? std::max (24, (int) (copyEnd - noteAt) / 3) : (int) (0.002 * rate); }
 // How far back from its centre a frame is kept. The same stretch of time however fast it's played.
 int Spectral::reachFor (float speed) const noexcept { return std::max (24, (int) ((float) spread * std::min (studio ? 2.0f : 4.0f, speed))); }
@@ -145,23 +147,25 @@ void Spectral::transform (const float* a, const float* b, float* aRe, float* aIm
     }
 }
 
-// A windowed piece of the recording around `centre`, without anything from before this note
-// or after `end`, where the next one starts. Index 0 is the centre; what's before it wraps round.
+// A windowed piece of the recording around `centre`, without the pick of this note, which has been
+// copied, or anything before it, or anything after `end`, where the next one starts. Index 0 is the centre; what's before it wraps round.
 void Spectral::cut (const History& h, int channel, int64_t centre, int64_t end, float* to) const noexcept
 {
     const int before = size - ahead;
     const int64_t start = centre - before;
     const float* x = h.channel[channel].from (start);
     const float* w = window->data();
-    const int from = (int) std::clamp<int64_t> (note == Attacks::none ? 0 : note - 24 - start, 0, size);
+    const int soft = 48, ease = (int) (0.002 * rate);
+    const int from = (int) std::clamp<int64_t> (note == Attacks::none ? 0 : note + pickNoise() - ease - start, 0, size);
     const int upTo = (int) std::clamp<int64_t> (end - start, 0, size);
-    const int soft = 48;
     for (int i = 0; i < size; ++i)
     {
         float v = 0.0f;
         if (i >= from && i < upTo)
         {
             v = x[i] * w[i];
+            if (from > 0 && i < from + ease)
+                v *= (float) (i - from) / (float) ease;
             if (upTo < size && i >= upTo - soft)
                 v *= (float) (upTo - i) / (float) soft;
         }
@@ -271,6 +275,10 @@ void Spectral::advance (const History& h, const Attacks& attacks, int64_t now, c
         }
         end = pick;
     }
+    // A pick that was played faster than it was recorded has used up some of the note. Wait there
+    // for the clock to catch up, instead of going back.
+    if (studio && note != Attacks::none)
+        centre = std::max (centre, std::min (note + (copyEnd - noteAt), now - ahead));
     addFrame (h, now, centre, end, thenSpeed);
 }
 
@@ -379,13 +387,13 @@ void Spectral::addFrame (const History& h, int64_t, int64_t centre, int64_t end,
     }
     fft.forward (workIm.data(), workRe.data());
 
-    // Stay clear of the note's own beginning, where there is nothing further back to fade into.
-    const int back = note == Attacks::none ? backFor (speed) : (int) std::clamp<int64_t> (centre - note, 24, backFor (speed));
+    // Stay clear of the pick. It has been copied already, and must not be heard a second time.
+    const int back = note == Attacks::none ? backFor (speed) : (int) std::clamp<int64_t> (centre - note - pickNoise(), 24, backFor (speed));
     const int on = std::min (ahead, std::max (24, (int) ((float) ahead * std::min (1.0f, speed))));
     const int before = size - ahead, tail = tailLength();
     const float scale = 1.0f / (float) size;
     const int64_t start = centre - before;
-    const int64_t noteStart = note == Attacks::none ? INT64_MIN / 8 : note - 24;
+    const int64_t noteStart = note == Attacks::none ? INT64_MIN / 8 : note + pickNoise();
     for (int d = -back + 1; d < on; ++d)
     {
         const int64_t s = nextCentre + d;

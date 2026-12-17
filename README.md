@@ -24,7 +24,7 @@ Put it on a guitar track **before** any amp or distortion. Pick a setting, then 
 | **Classic** | The familiar bend. Best for single notes; chords stutter a little. |
 | **Chords** | Bends every string on its own, so chords stay clean. |
 | **1989** | Like the first pedals: darker and rougher, wobbly on chords. |
-| **Live** | For playing through. Your own note has no added delay; the bent one follows 2 to 16 ms behind. |
+| **Live** | For playing through. Your own note has no added delay; the bent one follows 2 to 17 ms behind. |
 | **Studio** | For recorded tracks. Cleanest, and exactly on time, because Logic makes up for its delay of 0.1 s. |
 | **Bypass** | The switch. You can automate it. |
 
