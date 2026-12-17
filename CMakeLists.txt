@@ -1,0 +1,36 @@
+cmake_minimum_required(VERSION 3.22)
+
+# Must be set before project() so it reaches the compiler checks.
+set(CMAKE_OSX_DEPLOYMENT_TARGET "10.15" CACHE STRING "Oldest macOS the plug-in supports")
+
+project(Pitchy VERSION 1.0.0 LANGUAGES C CXX)
+
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+set(CMAKE_POSITION_INDEPENDENT_CODE ON)
+if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
+    set(CMAKE_BUILD_TYPE Release CACHE STRING "Build type" FORCE)
+endif()
+
+add_library(pitchy_engine STATIC
+    source/engine/Splicer.cpp
+    source/engine/Spectral.cpp
+    source/engine/Engine.cpp)
+target_include_directories(pitchy_engine PUBLIC source/engine)
+if(NOT MSVC)
+    target_compile_options(pitchy_engine PRIVATE -O3 -Wall -Wextra -Wshadow)
+endif()
+
+enable_testing()
+add_executable(pitchy_engine_tests tests/engine_tests.cpp)
+target_link_libraries(pitchy_engine_tests PRIVATE pitchy_engine)
+add_test(NAME engine COMMAND pitchy_engine_tests)
+
+add_executable(pitchy-render tools/render.cpp)
+target_link_libraries(pitchy-render PRIVATE pitchy_engine)
+
+option(PITCHY_BUILD_PLUGIN "Build the plug-in (downloads JUCE)" ON)
+if(PITCHY_BUILD_PLUGIN)
+    add_subdirectory(source/plugin)
+endif()

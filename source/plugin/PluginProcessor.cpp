@@ -1,0 +1,151 @@
+// Pitchy by Hiccup Audio
+// SPDX-License-Identifier: AGPL-3.0-or-later
+#include "PluginProcessor.h"
+#include "PluginEditor.h"
+
+juce::String describePedal (int index, float position)
+{
+    const auto& s = pitchy::settings[(size_t) juce::jlimit (0, pitchy::settingCount - 1, index)];
+    if (s.group == pitchy::Group::detune)
+        return juce::String (juce::roundToInt (position * 100.0f)) + "%";
+    const float semitones = pitchy::moveFor (s, position).semitones;
+    const juce::String sign (semitones > 0.04f ? "+" : (semitones < -0.04f ? "-" : ""));
+    return sign + juce::String (std::abs (semitones), 1) + " semitones";
+}
+
+float parsePedal (int index, const juce::String& text, float otherwise)
+{
+    const auto& s = pitchy::settings[(size_t) juce::jlimit (0, pitchy::settingCount - 1, index)];
+    const auto plain = text.replaceCharacter (',', '.').replace (juce::String::charToString (0x2212), "-").trim();
+    if (! plain.containsAnyOf ("0123456789"))
+        return otherwise;
+    const float number = plain.retainCharacters ("+-.0123456789").getFloatValue();
+    if (s.group == pitchy::Group::detune || plain.containsChar ('%'))
+        return juce::jlimit (0.0f, 1.0f, number * 0.01f);
+    // "7" on a setting that bends down means 7 down.
+    const bool unsignedDown = ! plain.containsAnyOf ("+-") && juce::jmax (s.toeUp, s.toeDown) <= 0.0f;
+    return juce::jlimit (0.0f, 1.0f, ((unsignedDown ? -number : number) - s.toeUp) / (s.toeDown - s.toeUp));
+}
+
+juce::AudioProcessorValueTreeState::ParameterLayout Processor::createLayout()
+{
+    using namespace juce;
+    AudioProcessorValueTreeState::ParameterLayout layout;
+    // Logic shows this text beside the automation line, so it says what you will hear.
+    layout.add (std::make_unique<AudioParameterFloat> (
+        ParameterID { ids::pedal, 1 }, "Pedal", NormalisableRange<float> (0.0f, 1.0f), 0.0f,
+        AudioParameterFloatAttributes()
+            .withStringFromValueFunction ([this] (float v, int) { return describePedal (settingNow.load (std::memory_order_relaxed), v); })
+            .withValueFromStringFunction ([this] (const String& t) { return parsePedal (settingNow.load (std::memory_order_relaxed), t, 0.0f); })));
+    StringArray names;
+    for (const auto& s : pitchy::settings)
+        names.add (s.name);
+    layout.add (std::make_unique<AudioParameterChoice> (ParameterID { ids::setting, 1 }, "Setting", names, 1));
+    layout.add (std::make_unique<AudioParameterChoice> (ParameterID { ids::sound, 1 }, "Sound", StringArray { "Classic", "Chords", "1989" }, 0));
+    // Changing this changes the delay, which Logic only takes in when playback starts. Not one to automate.
+    layout.add (std::make_unique<AudioParameterChoice> (ParameterID { ids::timing, 1 }, "Timing", StringArray { "Live", "Studio" }, 0, AudioParameterChoiceAttributes().withAutomatable (false)));
+    layout.add (std::make_unique<AudioParameterBool> (ParameterID { ids::bypass, 1 }, "Bypass", false));
+    return layout;
+}
+
+Processor::Processor()
+    : AudioProcessor (BusesProperties()
+                          .withInput ("Input", juce::AudioChannelSet::stereo(), true)
+                          .withOutput ("Output", juce::AudioChannelSet::stereo(), true)),
+      state (*this, nullptr, "Pitchy", createLayout())
+{
+    pedal = state.getRawParameterValue (ids::pedal);
+    setting = state.getRawParameterValue (ids::setting);
+    sound = state.getRawParameterValue (ids::sound);
+    timing = state.getRawParameterValue (ids::timing);
+    bypass = state.getRawParameterValue (ids::bypass);
+    bypassParameter = dynamic_cast<juce::AudioParameterBool*> (state.getParameter (ids::bypass));
+    state.addParameterListener (ids::setting, this);
+    state.addParameterListener (ids::timing, this);
+    engine.prepare (48000.0, 2);
+}
+
+Processor::~Processor()
+{
+    cancelPendingUpdate();
+    state.removeParameterListener (ids::setting, this);
+    state.removeParameterListener (ids::timing, this);
+}
+
+void Processor::parameterChanged (const juce::String& id, float value)
+{
+    if (id == ids::setting)
+        settingNow.store (juce::roundToInt (value), std::memory_order_relaxed);
+    else
+        triggerAsyncUpdate();
+}
+
+void Processor::handleAsyncUpdate()
+{
+    setLatencySamples (engine.latency (timing->load() > 0.5f ? pitchy::Timing::studio : pitchy::Timing::live));
+}
+
+bool Processor::isBusesLayoutSupported (const BusesLayout& layouts) const
+{
+    const auto in = layouts.getMainInputChannelSet();
+    return in == layouts.getMainOutputChannelSet() && (in == juce::AudioChannelSet::mono() || in == juce::AudioChannelSet::stereo());
+}
+
+void Processor::prepareToPlay (double sampleRate, int)
+{
+    const juce::ScopedLock lock (getCallbackLock());
+    engine.prepare (sampleRate, juce::jlimit (1, 2, getMainBusNumInputChannels()));
+    setLatencySamples (engine.latency (timing->load() > 0.5f ? pitchy::Timing::studio : pitchy::Timing::live));
+}
+
+void Processor::reset()
+{
+    const juce::ScopedLock lock (getCallbackLock());
+    engine.reset();
+}
+
+void Processor::render (juce::AudioBuffer<float>& buffer, bool forceBypass)
+{
+    juce::ScopedNoDenormals noDenormals;
+    const int total = buffer.getNumSamples();
+    const int channels = juce::jmin (2, getMainBusNumInputChannels(), buffer.getNumChannels());
+    for (int c = channels; c < buffer.getNumChannels(); ++c)
+        buffer.clear (c, 0, total);
+    if (channels == 0 || total == 0)
+        return;
+
+    pitchy::Controls c;
+    c.setting = juce::jlimit (0, pitchy::settingCount - 1, juce::roundToInt (setting->load (std::memory_order_relaxed)));
+    c.sound = (pitchy::Sound) juce::jlimit (0, 2, juce::roundToInt (sound->load (std::memory_order_relaxed)));
+    c.timing = timing->load (std::memory_order_relaxed) > 0.5f ? pitchy::Timing::studio : pitchy::Timing::live;
+    c.pedal = juce::jlimit (0.0f, 1.0f, pedal->load (std::memory_order_relaxed));
+    c.on = ! forceBypass && bypass->load (std::memory_order_relaxed) < 0.5f;
+
+    float* pointers[2] = { buffer.getWritePointer (0), channels > 1 ? buffer.getWritePointer (1) : nullptr };
+    engine.process (pointers, total, c);
+}
+
+void Processor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer&) { render (buffer, false); }
+void Processor::processBlockBypassed (juce::AudioBuffer<float>& buffer, juce::MidiBuffer&) { render (buffer, true); }
+
+void Processor::getStateInformation (juce::MemoryBlock& destination)
+{
+    auto tree = state.copyState();
+    tree.setProperty ("windowScale", windowScale.load(), nullptr);
+    if (const auto xml = tree.createXml())
+        copyXmlToBinary (*xml, destination);
+}
+
+void Processor::setStateInformation (const void* data, int size)
+{
+    const auto xml = getXmlFromBinary (data, size);
+    if (xml == nullptr || ! xml->hasTagName (state.state.getType()))
+        return;
+    const auto tree = juce::ValueTree::fromXml (*xml);
+    windowScale = juce::jlimit (0.75f, 2.0f, (float) tree.getProperty ("windowScale", 1.0f));
+    state.replaceState (tree);
+}
+
+juce::AudioProcessorEditor* Processor::createEditor() { return new Editor (*this); }
+
+juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter() { return new Processor(); }

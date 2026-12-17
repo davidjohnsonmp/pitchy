@@ -1,0 +1,592 @@
+// Pitchy by Hiccup Audio
+// SPDX-License-Identifier: AGPL-3.0-or-later
+#include "PluginEditor.h"
+
+#include "BinaryData.h"
+
+namespace
+{
+const juce::Colour white { 0xffffffff };
+const juce::Colour box { 0xfff4f4f4 };
+const juce::Colour hover { 0xffe6e6e6 };
+const juce::Colour rule { 0xffcfcfcf };
+const juce::Colour black { 0xff000000 };
+const juce::Colour grey { 0xff606060 };
+
+juce::Font font (float size, bool bold = false)
+{
+    const juce::SharedResourcePointer<Faces> faces;
+    return juce::Font (juce::FontOptions (bold ? faces->bold : faces->regular).withHeight (size));
+}
+juce::Font spaced (float size, bool bold, float tracking) { return font (size, bold).withExtraKerningFactor (tracking); }
+
+// The face sits high in its line, so capitals and figures need a nudge to look centred.
+float nudge (float size) { return size * 0.09f; }
+
+void write (juce::Graphics& g, const juce::String& t, juce::Rectangle<float> area, const juce::Font& f, juce::Justification j)
+{
+    g.setFont (f);
+    g.drawText (t, area.translated (0.0f, nudge (f.getHeight())), j, false);
+}
+
+juce::String intervalName (float semitones)
+{
+    const int s = juce::roundToInt (std::abs (semitones));
+    if (s == 0)
+        return "your note";
+    const char* name = "";
+    switch (s)
+    {
+        case 2: name = "2nd"; break;
+        case 3: name = "minor 3rd"; break;
+        case 4: name = "3rd"; break;
+        case 5: name = "4th"; break;
+        case 7: name = "5th"; break;
+        case 9: name = "6th"; break;
+        case 10: name = "minor 7th"; break;
+        case 12: name = "1 octave"; break;
+        case 24: name = "2 octaves"; break;
+        case 36: name = "3 octaves"; break;
+        default: break;
+    }
+    return juce::String (name) + (semitones > 0.0f ? " up" : " down");
+}
+
+juce::StringArray briefs (pitchy::Group group)
+{
+    juce::StringArray names;
+    for (const auto& s : pitchy::settings)
+        if (s.group == group)
+            names.add (s.brief);
+    return names;
+}
+int firstOf (pitchy::Group group)
+{
+    for (int i = 0; i < pitchy::settingCount; ++i)
+        if (pitchy::settings[(size_t) i].group == group)
+            return i;
+    return 0;
+}
+} // namespace
+
+Faces::Faces()
+    : regular (juce::Typeface::createSystemTypefaceFor (PitchyData::FaceRegular_ttf, PitchyData::FaceRegular_ttfSize)),
+      bold (juce::Typeface::createSystemTypefaceFor (PitchyData::FaceBold_ttf, PitchyData::FaceBold_ttfSize))
+{
+}
+
+// Look ----------------------------------------------------------------------
+
+Look::Look()
+{
+    setColour (juce::TextEditor::textColourId, black);
+    setColour (juce::TextEditor::highlightColourId, rule);
+    setColour (juce::TextEditor::highlightedTextColourId, black);
+    setColour (juce::CaretComponent::caretColourId, black);
+}
+
+void Look::drawButtonBackground (juce::Graphics& g, juce::Button& b, const juce::Colour&, bool over, bool down)
+{
+    const auto area = b.getLocalBounds().toFloat();
+    const bool on = b.getToggleState();
+    g.setColour (on ? black : (over || down ? (down ? rule : box) : white));
+    g.fillRect (area);
+    g.setColour (black);
+    g.drawRect (area, 1.0f);
+    if (b.hasKeyboardFocus (false))
+    {
+        g.setColour (on ? white : black);
+        g.drawRect (area.reduced (4.0f), 1.0f);
+    }
+}
+
+void Look::drawButtonText (juce::Graphics& g, juce::TextButton& b, bool, bool)
+{
+    g.setColour (b.getToggleState() ? white : black);
+    write (g, b.getButtonText().toUpperCase(), b.getLocalBounds().toFloat(), spaced (13.5f, true, 0.05f), juce::Justification::centred);
+}
+
+void Look::fillTextEditorBackground (juce::Graphics& g, int w, int h, juce::TextEditor&)
+{
+    g.setColour (white);
+    g.fillRect (0, 0, w, h);
+    g.setColour (black);
+    g.drawRect (0, 0, w, h);
+}
+
+juce::Rectangle<int> Look::getTooltipBounds (const juce::String& t, juce::Point<int> at, juce::Rectangle<int> parent)
+{
+    juce::GlyphArrangement glyphs;
+    glyphs.addJustifiedText (font (16.0f), t, 0.0f, 0.0f, 250.0f, juce::Justification::left);
+    const auto size = glyphs.getBoundingBox (0, -1, true).getSmallestIntegerContainer();
+    return juce::Rectangle<int> (at.x + 12, at.y + 18, size.getWidth() + 22, size.getHeight() + 16).constrainedWithin (parent);
+}
+
+void Look::drawTooltip (juce::Graphics& g, const juce::String& t, int, int)
+{
+    g.fillAll (black);
+    g.setColour (white);
+    juce::GlyphArrangement glyphs;
+    const auto f = font (16.0f);
+    glyphs.addJustifiedText (f, t, 10.0f, 8.0f + f.getAscent(), 250.0f, juce::Justification::left);
+    glyphs.draw (g);
+}
+
+// Choices -------------------------------------------------------------------
+
+Choices::Row::Row (Choices& c, const juce::String& name) : juce::Button (name), owner (c)
+{
+    setWantsKeyboardFocus (true);
+    setRadioGroupId (1, juce::dontSendNotification);
+}
+
+void Choices::Row::paintButton (juce::Graphics& g, bool over, bool)
+{
+    const auto area = getLocalBounds().toFloat();
+    const bool on = getToggleState();
+    if (on || over)
+    {
+        g.setColour (on ? black : hover);
+        g.fillRect (area);
+    }
+    g.setColour (on ? white : black);
+    write (g, getName(), area.withTrimmedLeft (8.0f), font (16.5f), juce::Justification::centredLeft);
+    if (hasKeyboardFocus (false))
+        g.drawRect (area.reduced (3.0f), 1.0f);
+}
+
+bool Choices::Row::keyPressed (const juce::KeyPress& key)
+{
+    if (key.isKeyCode (juce::KeyPress::upKey) || key.isKeyCode (juce::KeyPress::downKey))
+    {
+        owner.step (*this, key.isKeyCode (juce::KeyPress::upKey) ? -1 : 1);
+        return true;
+    }
+    return juce::Button::keyPressed (key);
+}
+
+Choices::Choices (juce::AudioProcessorValueTreeState& state, const char* id, juce::String t, const juce::StringArray& names, int firstIndex)
+    : title (std::move (t)), first (firstIndex), attachment (*state.getParameter (id), [this] (float v) { show (juce::roundToInt (v)); })
+{
+    setTitle (title);
+    setFocusContainerType (FocusContainerType::focusContainer);
+    for (const auto& name : names)
+    {
+        auto* row = rows.add (new Row (*this, name));
+        const int index = first + rows.size() - 1;
+        row->onClick = [this, index] { attachment.setValueAsCompleteGesture ((float) index); };
+        addAndMakeVisible (row);
+    }
+    attachment.sendInitialUpdate();
+}
+
+void Choices::show (int index)
+{
+    for (int i = 0; i < rows.size(); ++i)
+        rows[i]->setToggleState (first + i == index, juce::dontSendNotification);
+}
+
+void Choices::step (Row& row, int by)
+{
+    if (auto* next = rows[rows.indexOf (&row) + by])
+    {
+        next->grabKeyboardFocus();
+        next->onClick();
+    }
+}
+
+void Choices::setRowTooltips (const juce::StringArray& t)
+{
+    for (int i = 0; i < juce::jmin (rows.size(), t.size()); ++i)
+        rows[i]->setTooltip (t[i]);
+}
+
+void Choices::paint (juce::Graphics& g)
+{
+    g.fillAll (box);
+    g.setColour (black);
+    write (g, title, { 16.0f, 14.0f, (float) getWidth() - 32.0f, 22.0f }, font (17.0f, true), juce::Justification::centredLeft);
+}
+
+void Choices::resized()
+{
+    for (int i = 0; i < rows.size(); ++i)
+        rows[i]->setBounds (8, heading + i * rowHeight, getWidth() - 16, rowHeight);
+}
+
+// Pedal ---------------------------------------------------------------------
+
+namespace
+{
+constexpr float lineLeft = 18.0f, lineTop = 112.0f, lineFoot = 44.0f, labelWidth = 138.0f, thumbSize = 24.0f;
+}
+
+Pedal::Pedal (juce::AudioProcessorValueTreeState& s)
+    : state (s),
+      pedalAttachment (*s.getParameter (ids::pedal), [this] (float v) { pedal = v; repaint(); }),
+      settingAttachment (*s.getParameter (ids::setting), [this] (float v)
+      {
+          const bool wasLevel = isLevel();
+          index = juce::jlimit (0, pitchy::settingCount - 1, juce::roundToInt (v));
+          if (wasLevel != isLevel() || line.empty())
+          {
+              drawn = valueAt (pedal);
+              line.assign ((size_t) length, drawn);
+          }
+          finishTyping (false);
+          repaint();
+      })
+{
+    setWantsKeyboardFocus (true);
+    setTitle ("Pedal");
+    setMouseCursor (juce::MouseCursor::UpDownResizeCursor);
+    settingAttachment.sendInitialUpdate();
+    pedalAttachment.sendInitialUpdate();
+    drawn = valueAt (pedal);
+    line.assign ((size_t) length, drawn);
+}
+
+Pedal::~Pedal() { entry.reset(); }
+
+float Pedal::valueAt (float p) const { return isLevel() ? p : pitchy::moveFor (setting(), p).semitones; }
+
+float Pedal::heightOf (float value) const
+{
+    const float top = lineTop, bottom = (float) getHeight() - lineFoot;
+    const float low = isLevel() ? 0.0f : juce::jmin (0.0f, setting().toeUp, setting().toeDown), high = isLevel() ? 1.0f : juce::jmax (0.0f, setting().toeUp, setting().toeDown);
+    return juce::jmap (juce::jlimit (low, high, value), low, high, bottom, top);
+}
+
+juce::Point<float> Pedal::thumb() const { return { (float) getWidth() - labelWidth - thumbSize * 0.5f, heightOf (valueAt (pedal)) }; }
+juce::Rectangle<float> Pedal::numberArea() const { return { 18.0f, 14.0f, 330.0f, 48.0f }; }
+
+void Pedal::tick()
+{
+    // The line takes corners the way a foot would.
+    drawn += 0.55f * (valueAt (pedal) - drawn);
+    if (std::abs (drawn - valueAt (pedal)) < 0.002f)
+        drawn = valueAt (pedal);
+    const bool flat = juce::approximatelyEqual (line.front(), drawn) && std::all_of (line.begin(), line.end(), [this] (float v) { return juce::approximatelyEqual (v, line.front()); });
+    line.push_back (drawn);
+    line.pop_front();
+    if (! flat)
+        repaint();
+}
+
+void Pedal::paint (juce::Graphics& g)
+{
+    g.fillAll (box);
+    if (hasKeyboardFocus (true) && entry == nullptr)
+    {
+        g.setColour (black);
+        g.drawRect (getLocalBounds(), 1);
+    }
+    const auto at = thumb();
+    const float w = (float) getWidth();
+
+    // What you will hear.
+    if (entry == nullptr)
+    {
+        const auto words = describePedal (index, pedal);
+        const auto number = isLevel() ? words.upToFirstOccurrenceOf ("%", false, false) : words.upToFirstOccurrenceOf (" ", false, false).replaceCharacter ('-', 0x2212);
+        const auto big = font (43.0f);
+        g.setColour (bypassed ? grey : black);
+        write (g, number, numberArea(), big, juce::Justification::centredLeft);
+        const float used = juce::GlyphArrangement::getStringWidth (big, number);
+        g.setColour (grey);
+        write (g, isLevel() ? "% detuned copy" : "semitones", numberArea().withTrimmedLeft (used + 8.0f).translated (0.0f, 7.0f), font (19.0f), juce::Justification::centredLeft);
+    }
+    g.setColour (grey);
+    write (g, message, { w - 318.0f, 12.0f, 300.0f, 22.0f }, font (16.0f), juce::Justification::centredRight);
+
+    // Where your own note is, and where the pedal can go.
+    const float own = heightOf (0.0f), up = heightOf (valueAt (0.0f)), down = heightOf (valueAt (1.0f));
+    g.setColour (rule);
+    g.fillRect (lineLeft, own - 0.5f, at.x - lineLeft, 1.0f);
+    g.fillRect (at.x - 1.0f, juce::jmin (up, down), 2.0f, std::abs (down - up));
+    g.setColour (grey);
+    const auto label = [&] (const juce::String& t, float y) { write (g, t, { at.x + thumbSize * 0.5f + 12.0f, y - 10.0f, labelWidth - 12.0f, 20.0f }, font (15.5f), juce::Justification::centredLeft); };
+    if (isLevel())
+    {
+        label ("your note", own);
+        label (index == firstOf (pitchy::Group::detune) ? "4 cents flat" : "30 cents flat", down);
+    }
+    else
+    {
+        label ("your note", own);
+        if (std::abs (up - own) > 1.0f)
+            label (intervalName (setting().toeUp), up);
+        label (intervalName (setting().toeDown), down);
+    }
+
+    // One smooth line, drawn by the pedal. Corners are rounded off, less so near the square,
+    // where the line has to meet it.
+    constexpr int every = 4, rounding = 9, newest = length - 1;
+    const auto smooth = [this] (int i)
+    {
+        const int reach = juce::jmin (rounding, newest - i);
+        float sum = 0.0f, weight = 0.0f;
+        for (int d = -reach; d <= reach; ++d)
+        {
+            const float k = 0.5f + 0.5f * std::cos (juce::MathConstants<float>::pi * (float) d / (float) (reach + 1));
+            sum += k * line[(size_t) juce::jmax (0, i + d)];
+            weight += k;
+        }
+        return sum / weight;
+    };
+    std::vector<juce::Point<float>> p;
+    const float step = (at.x - lineLeft) / (float) newest;
+    for (int i = 0; i < newest; i += every)
+        p.push_back ({ lineLeft + step * (float) i, heightOf (smooth (i)) });
+    p.push_back ({ at.x, at.y });
+    juce::Path path;
+    path.startNewSubPath (p[0]);
+    for (size_t k = 0; k + 1 < p.size(); ++k)
+    {
+        const auto before = p[k == 0 ? 0 : k - 1], after = p[juce::jmin (p.size() - 1, k + 2)];
+        path.cubicTo (p[k] + (p[k + 1] - before) / 6.0f, p[k + 1] - (after - p[k]) / 6.0f, p[k + 1]);
+    }
+    g.setColour (bypassed ? rule : black);
+    g.strokePath (path, juce::PathStrokeType (2.5f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+
+    const float grow = isMouseOverOrDragging() ? 2.0f : 0.0f;
+    g.setColour (bypassed ? grey : black);
+    g.fillRect (juce::Rectangle<float> (thumbSize, thumbSize).withCentre (at).expanded (grow));
+}
+
+void Pedal::resized()
+{
+    if (entry != nullptr)
+        entry->setBounds (numberArea().toNearestInt().withWidth (130));
+}
+
+void Pedal::mouseDown (const juce::MouseEvent& e)
+{
+    finishTyping (true);
+    grabKeyboardFocus();
+    if (e.mods.isAltDown())
+    {
+        pedalAttachment.setValueAsCompleteGesture (0.0f);
+        return;
+    }
+    dragging = true;
+    dragFrom = pedal;
+    pedalAttachment.beginGesture();
+}
+
+void Pedal::mouseDrag (const juce::MouseEvent& e)
+{
+    if (! dragging)
+        return;
+    const float travel = heightOf (valueAt (1.0f)) - heightOf (valueAt (0.0f));
+    // A short hop between two harmonies still deserves a decent drag.
+    const float reach = std::copysign (juce::jmax (120.0f, std::abs (travel)), travel);
+    pedalAttachment.setValueAsPartOfGesture (juce::jlimit (0.0f, 1.0f, dragFrom + (float) e.getDistanceFromDragStartY() / reach));
+}
+
+void Pedal::mouseUp (const juce::MouseEvent&)
+{
+    if (dragging)
+        pedalAttachment.endGesture();
+    dragging = false;
+}
+
+void Pedal::mouseDoubleClick (const juce::MouseEvent& e)
+{
+    if (! e.mods.isAltDown() && numberArea().contains (e.position))
+        startTyping();
+}
+
+bool Pedal::keyPressed (const juce::KeyPress& key)
+{
+    const bool up = key.isKeyCode (juce::KeyPress::upKey) || key.isKeyCode (juce::KeyPress::rightKey);
+    if (up || key.isKeyCode (juce::KeyPress::downKey) || key.isKeyCode (juce::KeyPress::leftKey))
+    {
+        // One semitone at a time, or a tenth with Shift.
+        const float range = isLevel() ? 10.0f : setting().toeDown - setting().toeUp;
+        const float step = (key.getModifiers().isShiftDown() ? 0.1f : 1.0f) / range;
+        pedalAttachment.setValueAsCompleteGesture (juce::jlimit (0.0f, 1.0f, pedal + (up ? step : -step)));
+        return true;
+    }
+    if (key == juce::KeyPress::returnKey)
+    {
+        startTyping();
+        return true;
+    }
+    return false;
+}
+
+void Pedal::startTyping()
+{
+    if (entry != nullptr)
+        return;
+    entry = std::make_unique<juce::TextEditor>();
+    entry->setFont (font (34.0f));
+    entry->setJustification (juce::Justification::centredLeft);
+    entry->setIndents (8, 0);
+    entry->setInputRestrictions (7, "+-0123456789.,%");
+    const auto words = describePedal (index, pedal);
+    entry->setText (isLevel() ? words : words.upToFirstOccurrenceOf (" ", false, false), false);
+    entry->setSelectAllWhenFocused (true);
+    entry->onReturnKey = [this] { finishTyping (true); };
+    entry->onEscapeKey = [this] { finishTyping (false); };
+    entry->onFocusLost = [this] { finishTyping (true); };
+    addAndMakeVisible (*entry);
+    resized();
+    entry->grabKeyboardFocus();
+    entry->selectAll();
+    repaint();
+}
+
+void Pedal::finishTyping (bool keep)
+{
+    if (entry == nullptr)
+        return;
+    const auto typed = entry->getText();
+    entry->onFocusLost = nullptr;
+    removeChildComponent (entry.get());
+    // The editor may be what called this, so let it finish before it goes.
+    juce::MessageManager::callAsync ([old = std::shared_ptr<juce::TextEditor> (entry.release())] {});
+    if (keep)
+        pedalAttachment.setValueAsCompleteGesture (parsePedal (index, typed, pedal));
+    repaint();
+}
+
+std::unique_ptr<juce::AccessibilityHandler> Pedal::createAccessibilityHandler()
+{
+    struct Value final : public juce::AccessibilityValueInterface
+    {
+        explicit Value (Pedal& p) : owner (p) {}
+        bool isReadOnly() const override { return false; }
+        double getCurrentValue() const override { return owner.pedal; }
+        juce::String getCurrentValueAsString() const override { return describePedal (owner.index, owner.pedal); }
+        void setValue (double v) override { owner.pedalAttachment.setValueAsCompleteGesture (juce::jlimit (0.0f, 1.0f, (float) v)); }
+        void setValueAsString (const juce::String& t) override { setValue (parsePedal (owner.index, t, owner.pedal)); }
+        AccessibleValueRange getRange() const override { return { { 0.0, 1.0 }, 0.01 }; }
+        Pedal& owner;
+    };
+    return std::make_unique<juce::AccessibilityHandler> (*this, juce::AccessibilityRole::slider, juce::AccessibilityActions {}, juce::AccessibilityHandler::Interfaces { std::make_unique<Value> (*this) });
+}
+
+// Panel ---------------------------------------------------------------------
+
+Panel::Panel (Processor& p)
+    : processor (p),
+      bend (p.parameters(), ids::setting, "Bend", briefs (pitchy::Group::bend), firstOf (pitchy::Group::bend)),
+      harmony (p.parameters(), ids::setting, "Harmony", briefs (pitchy::Group::harmony), firstOf (pitchy::Group::harmony)),
+      detune (p.parameters(), ids::setting, "Detune", briefs (pitchy::Group::detune), firstOf (pitchy::Group::detune)),
+      sound (p.parameters(), ids::sound, "Sound", { "Classic", "Chords", "1989" }, 0),
+      pedal (p.parameters()),
+      timing (*p.parameters().getParameter (ids::timing), [this] (float v)
+      {
+          const bool isStudio = v > 0.5f;
+          if (studio.getToggleState() != isStudio)
+              noteTicks = 240;
+          live.setToggleState (! isStudio, juce::dontSendNotification);
+          studio.setToggleState (isStudio, juce::dontSendNotification);
+      }),
+      tips (this, 600)
+{
+    setLookAndFeel (&look);
+    tips.setLookAndFeel (&look);
+    setSize (width, height);
+    for (auto* c : { &bend, &harmony, &detune, &sound })
+        addAndMakeVisible (*c);
+    addAndMakeVisible (pedal);
+    for (auto* b : { &live, &studio, &bypass })
+    {
+        b->setWantsKeyboardFocus (true);
+        addAndMakeVisible (*b);
+    }
+
+    sound.setRowTooltips ({ "The familiar bend. Best for single notes; chords stutter a little, as they do on a pedal.",
+                            "Bends every string on its own, so chords stay clean.",
+                            "Like the first pedals: darker and rougher, wobbly on chords." });
+    live.setTooltip ("Quick enough to play through. Your bent note follows a few milliseconds behind, as on a pedal.");
+    studio.setTooltip ("For recorded tracks. Cleanest, and exactly on time. Too slow to play through.");
+    bypass.setTooltip ("Switches the pedal off. You can automate this, like stepping on the switch.");
+
+    live.setConnectedEdges (juce::Button::ConnectedOnRight);
+    studio.setConnectedEdges (juce::Button::ConnectedOnLeft);
+    live.onClick = [this] { timing.setValueAsCompleteGesture (0.0f); };
+    studio.onClick = [this] { timing.setValueAsCompleteGesture (1.0f); };
+    bypass.setClickingTogglesState (true);
+    bypassAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (p.parameters(), ids::bypass, bypass);
+    timing.sendInitialUpdate();
+    noteTicks = 0;
+
+    refresh();
+    startTimerHz (40);
+}
+
+Panel::~Panel()
+{
+    tips.setLookAndFeel (nullptr);
+    setLookAndFeel (nullptr);
+}
+
+void Panel::refresh()
+{
+    pedal.tick();
+    const bool off = bypass.getToggleState();
+    pedal.setBypassed (off);
+    if (noteTicks > 0)
+        --noteTicks;
+    juce::String message;
+    if (off)
+        message = "Bypassed";
+    else if (noteTicks > 0)
+        message = "Now stop and start playback once";
+    else if (pedal.position() <= 0.0f)
+        message = "Drag the square to bend";
+    else
+        message = "Pedal " + juce::String (juce::roundToInt (pedal.position() * 100.0f)) + "%";
+    pedal.setMessage (message);
+}
+
+void Panel::paint (juce::Graphics& g)
+{
+    g.fillAll (white);
+    const auto wordmark = spaced (23.5f, true, 0.27f);
+    g.setColour (black);
+    write (g, "PITCHY", { 28.0f, 20.0f, 300.0f, 34.0f }, wordmark, juce::Justification::centredLeft);
+    const float used = juce::GlyphArrangement::getStringWidth (wordmark, "PITCHY");
+    g.setColour (grey);
+    write (g, "by hiccup audio", { 28.0f + used + 12.0f, 21.5f, 200.0f, 34.0f }, font (17.0f), juce::Justification::centredLeft);
+}
+
+void Panel::resized()
+{
+    constexpr int left = 28, top = 84, gap = 12, narrow = 150, wide = 200;
+    bypass.setBounds (width - left - 92, 19, 92, 36);
+    studio.setBounds (width - left - 92 - 10 - 92, 19, 92, 36);
+    live.setBounds (studio.getX() - 75, 19, 76, 36);
+    bend.setBounds (left, top, narrow, Choices::heightFor (10));
+    detune.setBounds (left, bend.getBottom() + gap, narrow, Choices::heightFor (2));
+    harmony.setBounds (left + narrow + gap, top, wide, Choices::heightFor (9));
+    sound.setBounds (harmony.getX(), harmony.getBottom() + gap, wide, Choices::heightFor (3));
+    pedal.setBounds (harmony.getRight() + gap, top, width - left - harmony.getRight() - gap, detune.getBottom() - top);
+}
+
+// Editor --------------------------------------------------------------------
+
+Editor::Editor (Processor& p) : AudioProcessorEditor (p), owner (p), panel (p)
+{
+    addAndMakeVisible (panel);
+    limits.setFixedAspectRatio ((double) Panel::width / Panel::height);
+    limits.setSizeLimits (Panel::width * 3 / 4, Panel::height * 3 / 4, Panel::width * 2, Panel::height * 2);
+    setConstrainer (&limits);
+    setResizable (true, true);
+    const float scale = owner.windowScale.load();
+    setSize (juce::roundToInt ((float) Panel::width * scale), juce::roundToInt ((float) Panel::height * scale));
+}
+
+void Editor::paint (juce::Graphics& g) { g.fillAll (white); }
+
+void Editor::resized()
+{
+    const float scale = (float) getWidth() / (float) Panel::width;
+    panel.setTransform (juce::AffineTransform::scale (scale));
+    panel.setBounds (0, 0, Panel::width, Panel::height);
+    owner.windowScale = scale;
+}
