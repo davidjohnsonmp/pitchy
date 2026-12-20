@@ -65,4 +65,6 @@ DigiTech and Whammy are trademarks of their owner. Pitchy is not made, approved 
 
 `pitchy-render in.wav out.wav 1 chords studio 0:0,1.5:1` runs it on a file with a pedal line. Without arguments it lists the settings.
 
-The code is under the GNU AGPL v3, as the free JUCE licence requires. The typeface is based on Josefin Sans, under the SIL Open Font License (`source/plugin/assets/OFL.txt`).
+The FFT, the WAV helpers, the typeface and the installer script come from [hiccup-core](https://github.com/davidjohnsonmp/hiccup-core), which every Hiccup Audio plug-in shares. CMake fetches it at the commit pinned in `CMakeLists.txt`. To try changes to it, configure with `-DFETCHCONTENT_SOURCE_DIR_HICCUP_CORE=/path/to/hiccup-core`.
+
+The code is under the GNU AGPL v3, as the free JUCE licence requires. The typeface is based on Josefin Sans, under the SIL Open Font License (`fonts/OFL.txt` in hiccup-core).

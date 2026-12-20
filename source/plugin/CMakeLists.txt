@@ -36,9 +36,7 @@ juce_add_plugin(Pitchy
     VST3_CATEGORIES Fx "Pitch Shift"
     AU_MAIN_TYPE kAudioUnitType_Effect)
 
-juce_add_binary_data(PitchyAssets
-    NAMESPACE PitchyData
-    SOURCES assets/Face-Regular.ttf assets/Face-Bold.ttf)
+hiccup_add_fonts(PitchyAssets NAMESPACE PitchyData)
 
 target_sources(Pitchy PRIVATE PluginProcessor.cpp PluginEditor.cpp)
 

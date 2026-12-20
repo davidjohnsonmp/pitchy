@@ -10,14 +10,17 @@
 // copied straight from the recording, and the frames take over once the strings are ringing.
 #pragma once
 
+#include <hiccup/Fft.h>
+
 #include "Attacks.h"
-#include "Fft.h"
 #include "History.h"
 
 #include <array>
 
 namespace pitchy
 {
+using hiccup::SplitFft;
+
 class Spectral
 {
 public:

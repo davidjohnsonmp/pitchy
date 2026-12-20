@@ -5,7 +5,7 @@
 //
 // The pedal is one position from 0 to 1, or a line of time:position points, such as 0:0,1.5:1,2:0.
 #include "../source/engine/Engine.h"
-#include "WavFile.h"
+#include <hiccup/WavFile.h>
 
 #include <chrono>
 #include <cstdlib>
@@ -13,8 +13,8 @@
 
 int main (int argc, char** argv)
 {
-    pitchy_tools::Audio audio;
-    if (argc < 3 || ! pitchy_tools::readWav (argv[1], audio))
+    hiccup::wav::Audio audio;
+    if (argc < 3 || ! hiccup::wav::readWav (argv[1], audio))
     {
         std::fprintf (stderr, "usage: pitchy-render in.wav out.wav [setting 0-20] [classic|chords|1989] [live|studio] [pedal] [block]\n");
         for (int i = 0; i < pitchy::settingCount; ++i)
@@ -71,7 +71,7 @@ int main (int argc, char** argv)
     const double took = std::chrono::duration<double> (std::chrono::steady_clock::now() - began).count();
     for (auto& s : audio.samples)
         s.erase (s.begin(), s.begin() + (long) delay);
-    pitchy_tools::writeWav (argv[2], audio);
+    hiccup::wav::writeWav (argv[2], audio);
     std::printf ("cpu %.2f%%, worst block %.2f ms, delay %.1f ms\n", 100.0 * took * audio.rate / (double) (length + delay), worst * 1000.0, 1000.0 * (double) delay / audio.rate);
     return 0;
 }
