@@ -1,0 +1,56 @@
+diff --git a/modules/juce_audio_plugin_client/juce_audio_plugin_client_AU_1.mm b/modules/juce_audio_plugin_client/juce_audio_plugin_client_AU_1.mm
+index 374e623..1963ee1 100644
+--- a/modules/juce_audio_plugin_client/juce_audio_plugin_client_AU_1.mm
++++ b/modules/juce_audio_plugin_client/juce_audio_plugin_client_AU_1.mm
+@@ -87,6 +87,10 @@ JUCE_END_IGNORE_WARNINGS_GCC_LIKE
+ 
+ #include <set>
+ 
++#if PITCHY_EXACT_AUTOMATION
++ #include "ExactAutomation.h"
++#endif
++
+ JUCE_BEGIN_IGNORE_WARNINGS_GCC_LIKE ("-Wfour-char-constants")
+ constexpr auto pluginIsMidiEffect = JucePlugin_AUMainType == kAudioUnitType_MIDIProcessor;
+ JUCE_END_IGNORE_WARNINGS_GCC_LIKE
+@@ -1202,6 +1206,40 @@ public:
+     // (Note that this isn't marked 'override' in case older versions of the SDK don't include it)
+     bool CanScheduleParameters() const override          { return false; }
+ 
++   #if PITCHY_EXACT_AUTOMATION
++    OSStatus ScheduleParameter (const AudioUnitParameterEvent* events, UInt32 numEvents) override
++    {
++        auto* const exact = dynamic_cast<ExactAutomation*> (juceFilter.get());
++
++        for (UInt32 i = 0; i < numEvents; ++i)
++        {
++            const auto& event = events[i];
++            const auto isRamp = event.eventType == kParameterEvent_Ramped;
++            const auto& ramp = event.eventValues.ramp;
++            const auto& immediate = event.eventValues.immediate;
++            const auto endValue = isRamp ? ramp.endValue : immediate.value;
++
++            if (exact != nullptr && event.scope == kAudioUnitScope_Global)
++            {
++                if (auto* param = getParameterForAUParameterID (event.parameter))
++                {
++                    const auto maximum = getMaximumParameterValue (param);
++
++                    exact->automated (*param,
++                                      isRamp ? (int) ramp.startBufferOffset : (int) immediate.bufferOffset,
++                                      isRamp ? (int) ramp.durationInFrames : 0,
++                                      (isRamp ? ramp.startValue : immediate.value) / maximum,
++                                      endValue / maximum);
++                }
++            }
++
++            SetParameter (event.parameter, event.scope, event.element, endValue, 0);
++        }
++
++        return noErr;
++    }
++   #endif
++
+     //==============================================================================
+     bool SupportsTail() override                         { return true; }
+     Float64 GetTailTime() override                       { return juceFilter->getTailLengthSeconds(); }

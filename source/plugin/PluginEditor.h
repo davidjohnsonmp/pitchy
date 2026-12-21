@@ -70,8 +70,10 @@ public:
     ~Pedal() override;
 
     void tick();
+    void follow (float position) { if (! juce::approximatelyEqual (pedal, position)) { pedal = position; repaint(); } }
     void setBypassed (bool b) { if (bypassed != b) { bypassed = b; repaint(); } }
     void setMessage (const juce::String& m) { if (message != m) { message = m; repaint(); } }
+    const juce::String& note() const noexcept { return message; }
 
     void paint (juce::Graphics&) override;
     void resized() override;
