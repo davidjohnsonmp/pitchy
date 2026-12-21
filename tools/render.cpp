@@ -4,6 +4,7 @@
 // pitchy-render in.wav out.wav [setting] [classic|chords|1989] [live|studio] [pedal] [block]
 //
 // The pedal is one position from 0 to 1, or a line of time:position points, such as 0:0,1.5:1,2:0.
+// As in most hosts, the engine hears where it is once per block.
 #include "../source/engine/Engine.h"
 #include <hiccup/WavFile.h>
 

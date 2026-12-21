@@ -3,7 +3,7 @@ cmake_minimum_required(VERSION 3.22)
 # Must be set before project() so it reaches the compiler checks.
 set(CMAKE_OSX_DEPLOYMENT_TARGET "10.15" CACHE STRING "Oldest macOS the plug-in supports")
 
-project(Pitchy VERSION 1.0.0 LANGUAGES C CXX)
+project(Pitchy VERSION 1.1.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -24,7 +24,8 @@ FetchContent_Declare(hiccup_core
 FetchContent_MakeAvailable(hiccup_core)
 
 add_library(pitchy_engine STATIC
-    source/engine/Splicer.cpp
+    source/engine/Vintage.cpp
+    source/engine/Focus.cpp
     source/engine/Spectral.cpp
     source/engine/Engine.cpp)
 target_include_directories(pitchy_engine PUBLIC source/engine)

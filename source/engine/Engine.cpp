@@ -9,14 +9,16 @@ void Engine::prepare (double sampleRate, int channelCount)
     rate = sampleRate;
     channels = std::clamp (channelCount, 1, 2);
     studioDelay = Spectral::studioDelay (rate);
+    switching = 1.0f - (float) std::exp (-1.0 / (0.0015 * rate));
     const int memory = (int) (rate * 0.75) + studioDelay * 2;
     history.prepare (rate, channels, memory);
     attacks.prepare (rate);
-    for (auto* r : { &semitones, &speeds, &wets, &drys, &sounds, &hangs })
+    line.prepare (rate);
+    for (auto* r : { &choices, &switches, &sounds, &positions, &speeds, &wets, &drys })
         r->prepare (memory);
     for (auto& v : voices)
     {
-        v.splicer.prepare (rate, channels);
+        v.vintage.prepare (rate, channels);
         v.spectral.prepare (rate, channels);
     }
     reset();
@@ -26,90 +28,117 @@ void Engine::reset()
 {
     history.clear();
     attacks.reset();
-    for (auto* r : { &semitones, &wets, &sounds, &hangs })
-        r->clear();
-    for (int i = 0; i < speeds.length(); ++i)
-    {
-        speeds.set (i, 1.0f);
-        drys.set (i, 1.0f);
-    }
-    lastPedal = -1.0f;
-    lastCount = 0;
+    line.reset();
+    started = moving = drawing = false;
+    lastBlock = longestBlock = 0;
     swap = 1.0;
     for (auto& v : voices)
         v.asleep = true;
 }
 
+// The pedal is here at this moment, whatever setting was chosen then.
+void Engine::put (int64_t t, float pedal) noexcept
+{
+    const auto m = moveFor (settings[(size_t) choices[t]], pedal);
+    const bool on = switches[t] > 0.5f;
+    positions.set (t, pedal);
+    speeds.set (t, ratioOf (m.semitones));
+    wets.set (t, on ? m.wet : 0.0f);
+    drys.set (t, on ? m.dry : 1.0f);
+}
+
 void Engine::writeControls (int64_t from, int count, const Controls& c)
 {
-    const bool first = lastPedal < 0.0f;
-    if (first)
+    Switch now { 0, c.setting, c.sound, c.on };
+    const auto choose = [&] (int64_t t)
     {
-        lastPedal = smooth[0] = smooth[1] = c.pedal;
-        last = c;
-        const auto m = moveFor (settings[(size_t) c.setting], c.pedal);
-        wet = c.on ? m.wet : 0.0f;
-        dry = c.on ? m.dry : 1.0f;
-    }
-
-    const auto& now = settings[(size_t) c.setting];
-    const float switching = 1.0f - (float) std::exp (-1.0 / (0.0015 * rate)), easing = 1.0f - (float) std::exp (-1.0 / (0.004 * rate));
-    const auto put = [&] (int64_t t, const Setting& s, float pedal, bool on, Sound sound)
-    {
-        const auto m = moveFor (s, pedal);
-        wet += switching * ((on ? m.wet : 0.0f) - wet);
-        dry += switching * ((on ? m.dry : 1.0f) - dry);
-        if (! on && wet < 1.0e-4f)
-        {
-            wet = 0.0f;
-            dry = 1.0f;
-        }
-        semitones.set (t, m.semitones);
-        speeds.set (t, ratioOf (m.semitones));
-        wets.set (t, wet);
-        drys.set (t, dry);
-        sounds.set (t, (float) (int) sound);
-        hangs.set (t, s.group == Group::detune ? (float) (0.011 * rate) : 0.0f);
+        choices.set (t, (float) now.setting);
+        switches.set (t, now.on ? 1.0f : 0.0f);
+        sounds.set (t, (float) (int) now.sound);
     };
-
-    if (c.timing == Timing::studio)
+    // A switch that has moved since the last block did so somewhere in it. If the host cut that block
+    // short, it was at the end. If not, Studio can still go back and take the middle.
+    if (started && c.timing == Timing::studio && lastBlock >= longestBlock
+        && ((int) choices[from - 1] != c.setting || (switches[from - 1] > 0.5f) != c.on || (int) sounds[from - 1] != (int) c.sound))
+        for (int64_t t = from - std::min (lastBlock, studioDelay) / 2; t < from; ++t)
+        {
+            choose (t);
+            put (t, positions[t]);
+        }
+    if (! started)
     {
-        // The host gives one pedal position per block. Now that the next one is known, draw the
-        // straight line between them over the block that has just gone by. Studio hasn't played it yet.
-        const auto& before = settings[(size_t) last.setting];
-        if (lastCount > 0 && lastCount < studioDelay / 2 && c.pedal != lastPedal)
-            for (int i = 0; i < lastCount; ++i)
+        // As if it had always been like this.
+        pedalNow = smooth[0] = smooth[1] = c.pedal;
+        for (int64_t t = from - studioDelay; t < from; ++t)
+        {
+            choose (t);
+            put (t, c.pedal);
+        }
+    }
+    for (int i = 0, next = 0; i < count; ++i)
+    {
+        for (; next < c.switchCount && c.switches[next].at <= i; ++next)
+            now = c.switches[next];
+        choose (from + i);
+    }
+    lastBlock = count;
+    longestBlock = std::max (longestBlock, count);
+    started = true;
+
+    // Studio has time to wait for what comes next, and puts a drawn line back together.
+    const bool drawn = c.timing == Timing::studio && ! c.byHand;
+    if (drawn != drawing)
+        line.reset();
+    drawing = drawn;
+    if (drawn)
+    {
+        const auto draw = [this] (int64_t t, float pedal) { put (t, pedal); };
+        if (c.moveCount == 0)
+            line.add (from, c.pedal, false, draw);
+        else if (line.empty() || (! moving && c.moves[0].at > 0))
+            line.add (from, pedalNow, true, draw);   // it rested until now
+        for (int i = 0; i < c.moveCount; ++i)
+        {
+            const auto& m = c.moves[i];
+            if (m.over <= 0)
             {
-                const float pedal = lastPedal + (c.pedal - lastPedal) * (float) i / (float) lastCount;
-                const int64_t t = from - lastCount + i;
-                const auto m = moveFor (before, pedal);
-                semitones.set (t, m.semitones);
-                speeds.set (t, ratioOf (m.semitones));
-                if (last.on && before.group == Group::detune)
-                {
-                    wets.set (t, m.wet);
-                    drys.set (t, m.dry);
-                }
+                line.add (from + std::clamp (m.at, 0, count - 1), m.to, false, draw);
+                continue;
             }
-        for (int i = 0; i < count; ++i)
-            put (from + i, now, c.pedal, c.on, c.sound);
-        smooth[0] = smooth[1] = c.pedal;
+            const auto along = [&m] (int s) { return m.from + (m.to - m.from) * (float) (s - m.at) / (float) m.over; };
+            const int first = std::clamp (m.at, 0, count), last = std::clamp (m.at + m.over, 0, count);
+            line.add (from + first, along (first), false, draw);
+            line.add (from + last, along (last), true, draw);
+        }
+        pedalNow = smooth[0] = smooth[1] = line.latest();
+        // Until more is known, it stays where it was last seen.
+        for (int64_t t = std::max (from, line.newestAt()); t < from + count; ++t)
+            put (t, pedalNow);
     }
     else
     {
+        // Go where the pedal is now. A drawn line is smooth already. A hand on the mouse isn't.
+        const float easing = 1.0f - (float) std::exp (-1.0 / ((c.byHand ? 0.004 : 0.001) * rate)), before = pedalNow;
+        int next = 0;
         for (int i = 0; i < count; ++i)
         {
-            const float target = lastPedal + (c.pedal - lastPedal) * (float) (i + 1) / (float) count;
-            smooth[0] += easing * (target - smooth[0]);
+            if (c.moveCount == 0)
+                pedalNow = before + (c.pedal - before) * (float) (i + 1) / (float) count;
+            for (; next < c.moveCount && i >= c.moves[next].at + c.moves[next].over; ++next)
+                pedalNow = c.moves[next].to;
+            if (next < c.moveCount && i >= c.moves[next].at)
+            {
+                const auto& m = c.moves[next];
+                pedalNow = m.from + (m.to - m.from) * (float) (i - m.at) / (float) m.over;
+            }
+            smooth[0] += easing * (pedalNow - smooth[0]);
             smooth[1] += easing * (smooth[0] - smooth[1]);
-            if (std::abs (smooth[1] - c.pedal) < 1.0e-5f)
-                smooth[1] = c.pedal;
-            put (from + i, now, smooth[1], c.on, c.sound);
+            if (std::abs (smooth[1] - pedalNow) < 1.0e-5f)
+                smooth[1] = pedalNow;
+            put (from + i, smooth[1]);
         }
     }
-    lastPedal = c.pedal;
-    lastCount = count;
-    last = c;
+    moving = c.moveCount > 0;
 }
 
 void Engine::wake (Voice& v, int64_t now, Sound sound, Timing timing, double hang)
@@ -118,42 +147,51 @@ void Engine::wake (Voice& v, int64_t now, Sound sound, Timing timing, double han
     v.timing = timing;
     v.asleep = false;
     const bool studio = timing == Timing::studio;
-    if (sound == Sound::chords)
-        v.spectral.begin (history, now, studio, studioDelay, hang);
+    if (sound == Sound::vintage)
+        v.vintage.begin (history, now, { studio, (double) studioDelay, hang });
     else
-        v.splicer.begin (history, now, { studio, sound == Sound::vintage, (double) studioDelay, hang });
+        v.spectral.begin (history, now, studio, studioDelay, hang, sound == Sound::chords ? Lens::count - 2 : 0);
 }
 
 void Engine::play (Voice& v, int64_t now, float* out) noexcept
 {
     const bool studio = v.timing == Timing::studio;
     const int64_t at = now - (studio ? studioDelay : 0);
-    const float wetGain = wets[at], dryGain = drys[at];
+    const float wet = wets[at], dry = drys[at];
+    v.wet += switching * (wet - v.wet);
+    v.dry += switching * (dry - v.dry);
+    if (std::abs (v.wet - wet) < 1.0e-4f && std::abs (v.dry - dry) < 1.0e-4f)
+    {
+        v.wet = wet;
+        v.dry = dry;
+    }
     for (int c = 0; c < channels; ++c)
-        out[c] = dryGain * history.channel[c][at];
+        out[c] = v.dry * history.channel[c][at];
 
-    if (wetGain <= 0.0f)
+    if (v.wet <= 0.0f)
     {
         v.asleep = true;
         return;
     }
+    // A detuned copy at the same moment as your own note would only colour it. A little later, it widens.
+    const double hang = settings[(size_t) choices[at]].group == Group::detune ? 0.011 * rate : 0.0;
     if (v.asleep)
-        wake (v, now, v.sound, v.timing, hangs[at]);
+        wake (v, now, v.sound, v.timing, hang);
     float a = 0.0f, b = 0.0f;
     float* const bent[2] = { &a, &b };
-    if (v.sound == Sound::chords)
+    if (v.sound == Sound::vintage)
     {
-        v.spectral.hangBack (hangs[at]);
-        v.spectral.process (history, attacks, now, speeds.from (at), 1, studio ? studioDelay / 2 : 1, bent);
+        v.vintage.hangBack (hang);
+        v.vintage.process (history, now, speeds.from (at), 1, bent);
     }
     else
     {
-        v.splicer.hangBack (hangs[at]);
-        v.splicer.process (history, attacks, now, speeds.from (at), 1, bent);
+        v.spectral.hangBack (hang);
+        v.spectral.process (history, attacks, now, speeds.from (at), 1, studio ? studioDelay / 2 : 1, bent);
     }
-    out[0] += wetGain * a;
+    out[0] += v.wet * a;
     if (channels == 2)
-        out[1] += wetGain * b;
+        out[1] += v.wet * b;
 }
 
 void Engine::process (float* const* audio, int count, const Controls& controls)
@@ -173,16 +211,21 @@ void Engine::process (float* const* audio, int count, const Controls& controls)
         const Timing timing = controls.timing;
         const int64_t at = now - latency (timing);
         const Sound sound = (Sound) (int) sounds[at];
-        if (now == 0)
+        const auto become = [&] (Voice& v)
         {
-            voices[current].sound = sound;
-            voices[current].timing = timing;
-        }
+            v.sound = sound;
+            v.timing = timing;
+            v.asleep = true;
+            v.wet = wets[at];
+            v.dry = drys[at];
+        };
+        if (now == 0)
+            become (voices[current]);
         if (swap >= 1.0 && (voices[current].sound != sound || voices[current].timing != timing))
         {
             current ^= 1;
             swap = 0.0;
-            wake (voices[current], now, sound, timing, hangs[at]);
+            become (voices[current]);
         }
 
         float out[2] = {};
@@ -201,8 +244,5 @@ void Engine::process (float* const* audio, int count, const Controls& controls)
         for (int c = 0; c < channels; ++c)
             audio[c][i] = out[c];
     }
-    const int64_t at = history.written - 1 - latency (controls.timing);
-    shownBend = semitones[at];
-    shownWet = wets[at];
 }
 } // namespace pitchy
