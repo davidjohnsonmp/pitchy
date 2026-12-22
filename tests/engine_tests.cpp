@@ -3,6 +3,7 @@
 #include "Engine.h"
 #include "measure.h"
 
+#include <array>
 #include <functional>
 #include <random>
 
@@ -714,6 +715,31 @@ int main()
             }
         check (tuned, std::to_string ((int) other) + " Hz: in tune");
         check (sane, std::to_string ((int) other) + " Hz: broken input can't get through");
+    }
+    // Nor can a host that has lost its way: moves out of range, out of order and out of the block.
+    for (const auto timing : timings)
+    {
+        Audio tone ((size_t) (rate * 1.5));
+        for (size_t i = 0; i < tone.size(); ++i)
+            tone[i] = 0.2f * (float) std::sin (2.0 * pi * 440.0 * (double) i / rate);
+        Dice dice (7);
+        std::array<PedalMove, 5> moves;
+        const auto out = play (tone, rate, 256, [&] (int first, int&)
+        {
+            auto c = with (0, Sound::classic, timing, 0.5f);
+            if (first < (int) (0.7 * rate))
+            {
+                for (auto& m : moves)
+                    m = { (int) (2000.0 * dice.even()) - 700, (int) (900.0 * dice.even()) * (dice.even() < 0.5), (float) (9.0 * dice.even() - 4.0), (float) (9.0 * dice.even() - 4.0) };
+                c.moves = moves.data();
+                c.moveCount = (int) moves.size();
+            }
+            return c;
+        });
+        double loudest = 0.0;
+        for (const float x : out)
+            loudest = std::max (loudest, std::isfinite (x) ? (double) std::abs (x) : 1.0e9);
+        check (loudest < 0.4 && std::abs (1200.0 * std::log2 (peakNear (out, rate, 880.0, 1.1, 1.45) / 880.0)) < 4.0, std::string (nameOf (timing)) + ": nonsense from the host does no harm");
     }
     {
         const Audio nothing ((size_t) rate, 0.0f);

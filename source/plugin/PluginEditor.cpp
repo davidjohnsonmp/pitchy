@@ -222,8 +222,7 @@ constexpr float lineLeft = 18.0f, lineTop = 112.0f, lineFoot = 44.0f, labelWidth
 }
 
 Pedal::Pedal (juce::AudioProcessorValueTreeState& s)
-    : state (s),
-      pedalAttachment (*s.getParameter (ids::pedal), [this] (float v) { pedal = v; repaint(); }),
+    : pedalAttachment (*s.getParameter (ids::pedal), [this] (float v) { pedal = v; repaint(); }),
       settingAttachment (*s.getParameter (ids::setting), [this] (float v)
       {
           const bool wasLevel = isLevel();

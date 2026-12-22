@@ -256,10 +256,10 @@ int main (int argc, char** argv)
         for (const auto& [id, to] : { std::pair { ids::bypass, 1.0f }, std::pair { ids::setting, 5.0f } })
         {
             // Off, or from an octave up to a 4th down: either way it falls.
-            const auto [out, delay] = play (1.0f, id, [&, to = to] (Processor& p, juce::RangedAudioParameter& q, int first)
+            const auto [out, delay] = play (1.0f, id, [&, value = to] (Processor& p, juce::RangedAudioParameter& q, int first)
             {
                 if (start >= first && start < first + block)
-                    send (p, q, start - first, 0, 0.0f, q.convertTo0to1 (to));
+                    send (p, q, start - first, 0, 0.0f, q.convertTo0to1 (value));
             });
             const double late = 1000.0 * (timeOf (out, 48000.0, 0.9, 6.0, false) - (start + delay) / 48000.0);
             check (std::abs (late) < 4.0, std::string (id) + " switches on its sample, " + text (late) + " ms late");

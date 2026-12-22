@@ -102,7 +102,6 @@ private:
     juce::Rectangle<float> numberArea() const;
 
     static constexpr int length = 200;
-    juce::AudioProcessorValueTreeState& state;
     juce::ParameterAttachment pedalAttachment, settingAttachment;
     float pedal = 0.0f, dragFrom = 0.0f;
     int index = 1;

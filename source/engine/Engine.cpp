@@ -39,6 +39,7 @@ void Engine::reset()
 // The pedal is here at this moment, whatever setting was chosen then.
 void Engine::put (int64_t t, float pedal) noexcept
 {
+    pedal = pedal > 0.0f ? std::min (pedal, 1.0f) : 0.0f;   // whatever a host may send, even no number at all
     const auto m = moveFor (settings[(size_t) choices[t]], pedal);
     const bool on = switches[t] > 0.5f;
     positions.set (t, pedal);
@@ -100,6 +101,8 @@ void Engine::writeControls (int64_t from, int count, const Controls& c)
         for (int i = 0; i < c.moveCount; ++i)
         {
             const auto& m = c.moves[i];
+            if (m.at >= count && m.over > 0)
+                break;      // that one is for another block
             if (m.over <= 0)
             {
                 line.add (from + std::clamp (m.at, 0, count - 1), m.to, false, draw);
