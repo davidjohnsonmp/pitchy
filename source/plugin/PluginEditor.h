@@ -70,8 +70,10 @@ public:
     ~Pedal() override;
 
     void tick();
+    void follow (float position) { if (! juce::approximatelyEqual (pedal, position)) { pedal = position; repaint(); } }
     void setBypassed (bool b) { if (bypassed != b) { bypassed = b; repaint(); } }
     void setMessage (const juce::String& m) { if (message != m) { message = m; repaint(); } }
+    const juce::String& note() const noexcept { return message; }
 
     void paint (juce::Graphics&) override;
     void resized() override;
@@ -100,7 +102,6 @@ private:
     juce::Rectangle<float> numberArea() const;
 
     static constexpr int length = 200;
-    juce::AudioProcessorValueTreeState& state;
     juce::ParameterAttachment pedalAttachment, settingAttachment;
     float pedal = 0.0f, dragFrom = 0.0f;
     int index = 1;

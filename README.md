@@ -16,21 +16,28 @@ Put it on a guitar track **before** any amp or distortion. Pick a setting, then 
 
 **Or do it by hand:** set the track to **Touch** or **Latch**, press play and drag the black square. Logic writes the line for you.
 
+**For bends that land exactly where you drew them,** keep Pitchy on **Studio**, where it starts, and set two things in **Logic Pro > Settings > Audio > General**:
+
+- **Compensation: All**, so that Logic makes up for Studio's delay.
+- **Sample Accurate Automation: Volume, Pan, Sends, Plug-in Parameters**. Without it, Studio still puts every straight line back exactly, but a sudden jump can be up to half a buffer off: 11 ms at Logic's usual 1024 samples.
+
 | Control | What it does |
 | --- | --- |
 | **Bend** | Your note slides to the interval you picked as the pedal goes down. |
 | **Harmony** | Your note stays and a second one joins it, sliding between two intervals. |
 | **Detune** | Mixes in a slightly flat copy. Shallow is 4 cents flat, Deep is 30. |
-| **Classic** | The familiar bend. Best for single notes; chords stutter a little. |
-| **Chords** | Bends every string on its own, so chords stay clean. |
+| **Classic** | The cleanest bend. It adapts to what you play, from a fast line to a full chord. |
+| **Chords** | The same, but it always listens long enough for a full chord. Steadier on chords, softer on fast lines. |
 | **1989** | Like the first pedals: darker and rougher, wobbly on chords. |
-| **Live** | For playing through. Your own note has no added delay; the bent one follows 2 to 17 ms behind. |
 | **Studio** | For recorded tracks. Cleanest, and exactly on time, because Logic makes up for its delay of 0.1 s. |
+| **Live** | For playing through. Your own note has no added delay; the bent one follows a few milliseconds behind. Drawn bends land late, by up to a buffer. |
 | **Bypass** | The switch. You can automate it. |
 
 Drag anywhere in the box to move the square. Double-click the number to type, use the arrow keys for one semitone (with Shift, a tenth), and Option-click for toe up.
 
 After changing between Live and Studio, stop and start playback once. Logic only takes in a new delay when playback starts.
+
+Projects saved with version 1.0 open in Studio, because 1.0 left everyone in Live. If you play through Pitchy, press **Live**.
 
 ## Install
 
@@ -47,7 +54,7 @@ The code is written from scratch. No DigiTech software, schematic or artwork is 
 Differences from the pedal:
 
 - Picks are kept in one piece, where a pedal may stutter on them.
-- Chords and Studio use more look-back than a pedal could afford.
+- Studio looks further back and ahead than a pedal could.
 - There is no MIDI input. Logic can link a MIDI pedal to the **Pedal** parameter itself.
 
 DigiTech and Whammy are trademarks of their owner. Pitchy is not made, approved or sponsored by them.
@@ -59,11 +66,14 @@ DigiTech and Whammy are trademarks of their owner. Pitchy is not made, approved 
 
 `source/engine` is plain C++ with no framework:
 
-- `Splicer` is Classic and 1989: variable-speed playback that hops by whole cycles. Classic finds the best hop by correlation and steers clear of picks; 1989 tracks the pitch and crossfades continuously.
-- `Spectral` is Chords: a phase vocoder that stretches time, followed by variable-speed playback. Each spectral peak is rotated to carry on from the frame before, and picks are copied across untouched.
-- `Attacks` finds the picks, and `Engine` ties it together.
+- `Spectral` is Classic and Chords: a phase vocoder that stretches time, followed by variable-speed playback. Each spectral peak is rotated to carry on from the frame before, and picks are copied across untouched.
+- `Focus` picks the length of the vocoder's window from moment to moment, out of five from 11 to 171 ms. It looks at the sound twice, a few milliseconds apart, and prefers the window through which every partial has simply kept turning. Chords only gets the two longest.
+- `Vintage` is 1989: variable-speed playback that tracks the pitch and always crossfades between two playing points.
+- `Attacks` finds the picks, and `PedalLine` turns the one position per block that most hosts send back into the line that was drawn. `Engine` ties it all together.
 
-`pitchy-render in.wav out.wav 1 chords studio 0:0,1.5:1` runs it on a file with a pedal line. Without arguments it lists the settings.
+An Audio Unit host can also send ramps, and changes that fall inside a block. JUCE drops both, so CMake patches its download of JUCE to pass them on (`cmake/juce-automation.patch`, `ExactAutomation.h`). On a Mac, `pitchy_au_tests` loads the installed plug-in and checks that every kind of automation lands on time.
+
+`pitchy-render in.wav out.wav 1 classic studio 0:0,1.5:1` runs it on a file with a pedal line. Without arguments it lists the settings.
 
 The FFT, the WAV helpers, the typeface and the installer script come from [hiccup-core](https://github.com/davidjohnsonmp/hiccup-core), which every Hiccup Audio plug-in shares. CMake fetches it at the commit pinned in `CMakeLists.txt`. To try changes to it, configure with `-DFETCHCONTENT_SOURCE_DIR_HICCUP_CORE=/path/to/hiccup-core`.
 

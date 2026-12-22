@@ -39,8 +39,8 @@ private:
     std::vector<float> data;
 };
 
-// The input, plus two versions of it that make lining up waveforms cheap and exact:
-// a low-rate one for finding roughly where they match, a bright one for the last detail.
+// The input, plus two versions of it: a low-rate one, which makes following the pitch cheap,
+// and a bright one, in which the upper partials count for as much as the note under them.
 struct History
 {
     void prepare (double sampleRate, int channelCount, int minimumLength)

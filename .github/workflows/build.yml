@@ -103,6 +103,14 @@ jobs:
           auval -a | grep -i -E 'hicc|pitchy' || true
           auval -strict -v aufx Ptch Hicc
 
+      # A host of our own, which automates the plug-in in every way an Audio Unit allows.
+      - name: Check that automation lands on time
+        id: automation
+        continue-on-error: true
+        run: |
+          cmake --build build --target pitchy_au_tests --parallel
+          "$(find build -type f -name pitchy_au_tests -perm +111 | head -n 1)"
+
       - name: Validate with pluginval
         id: pluginval
         continue-on-error: true
@@ -120,9 +128,10 @@ jobs:
           TESTS: ${{ steps.tests.outcome }}
           INSTALL: ${{ steps.install.outcome }}
           AUVAL: ${{ steps.auval.outcome }}
+          AUTOMATION: ${{ steps.automation.outcome }}
           PLUGINVAL: ${{ steps.pluginval.outcome }}
         run: |
-          notes="Built from ${GITHUB_SHA}. Tests: ${TESTS}. Package install: ${INSTALL}. auval: ${AUVAL}. pluginval: ${PLUGINVAL}."
+          notes="Built from ${GITHUB_SHA}. Tests: ${TESTS}. Package install: ${INSTALL}. auval: ${AUVAL}. Automation: ${AUTOMATION}. pluginval: ${PLUGINVAL}."
           if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
             gh release create "${GITHUB_REF_NAME}" dist/*.pkg --title "Pitchy ${GITHUB_REF_NAME}" --notes "${notes}"
           else
@@ -137,6 +146,7 @@ jobs:
           TESTS: ${{ steps.tests.outcome }}
           INSTALL: ${{ steps.install.outcome }}
           AUVAL: ${{ steps.auval.outcome }}
+          AUTOMATION: ${{ steps.automation.outcome }}
           PLUGINVAL: ${{ steps.pluginval.outcome }}
         run: |
           {
@@ -147,6 +157,7 @@ jobs:
             echo "| Tests | ${TESTS} |"
             echo "| Package install | ${INSTALL} |"
             echo "| auval | ${AUVAL} |"
+            echo "| Automation | ${AUTOMATION} |"
             echo "| pluginval | ${PLUGINVAL} |"
             echo
             echo "The installer is on the Releases page and under Artifacts on this run."
@@ -154,7 +165,7 @@ jobs:
 
           # The installer is out either way, but a failed check should show as a
           # red run so it doesn't go unnoticed.
-          for result in "${TESTS}" "${INSTALL}" "${AUVAL}" "${PLUGINVAL}"; do
+          for result in "${TESTS}" "${INSTALL}" "${AUVAL}" "${AUTOMATION}" "${PLUGINVAL}"; do
             if [[ "${result}" != "success" ]]; then
               exit 1
             fi

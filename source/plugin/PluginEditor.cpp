@@ -222,8 +222,7 @@ constexpr float lineLeft = 18.0f, lineTop = 112.0f, lineFoot = 44.0f, labelWidth
 }
 
 Pedal::Pedal (juce::AudioProcessorValueTreeState& s)
-    : state (s),
-      pedalAttachment (*s.getParameter (ids::pedal), [this] (float v) { pedal = v; repaint(); }),
+    : pedalAttachment (*s.getParameter (ids::pedal), [this] (float v) { pedal = v; repaint(); }),
       settingAttachment (*s.getParameter (ids::setting), [this] (float v)
       {
           const bool wasLevel = isLevel();
@@ -499,11 +498,11 @@ Panel::Panel (Processor& p)
         addAndMakeVisible (*b);
     }
 
-    sound.setRowTooltips ({ "The familiar bend. Best for single notes; chords stutter a little, as they do on a pedal.",
-                            "Bends every string on its own, so chords stay clean.",
+    sound.setRowTooltips ({ "The cleanest bend. Adapts to what you play, from a fast line to a chord.",
+                            "Always listens long enough for a full chord. Fast lines smear a little.",
                             "Like the first pedals: darker and rougher, wobbly on chords." });
-    live.setTooltip ("Quick enough to play through. Your bent note follows a few milliseconds behind, as on a pedal.");
-    studio.setTooltip ("For recorded tracks. Cleanest, and exactly on time. Too slow to play through.");
+    live.setTooltip ("Quick enough to play through. Your bent note follows a few milliseconds behind, as on a pedal. Drawn bends land late.");
+    studio.setTooltip ("For recorded tracks. Cleanest, and drawn bends land where you drew them. Too slow to play through.");
     bypass.setTooltip ("Switches the pedal off. You can automate this, like stepping on the switch.");
 
     live.setConnectedEdges (juce::Button::ConnectedOnRight);
@@ -527,6 +526,9 @@ Panel::~Panel()
 
 void Panel::refresh()
 {
+    const float onRamp = processor.positionOnRamp();
+    const bool automated = processor.isPedalAutomated();
+    pedal.follow (automated && onRamp >= 0.0f ? onRamp : processor.parameters().getRawParameterValue (ids::pedal)->load());
     pedal.tick();
     const bool off = bypass.getToggleState();
     pedal.setBypassed (off);
@@ -537,6 +539,8 @@ void Panel::refresh()
         message = "Bypassed";
     else if (noteTicks > 0)
         message = "Now stop and start playback once";
+    else if (live.getToggleState() && automated)
+        message = "Drawn bends lag in Live. Use Studio";
     else if (pedal.position() <= 0.0f)
         message = "Drag the square to bend";
     else
