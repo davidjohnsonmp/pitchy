@@ -498,11 +498,11 @@ Panel::Panel (Processor& p)
         addAndMakeVisible (*b);
     }
 
-    sound.setRowTooltips ({ "The cleanest bend. Adapts to what you play, from a fast line to a chord.",
+    sound.setRowTooltips ({ "The one to start with. Adapts to what you play, from a fast line to a chord.",
                             "Always listens long enough for a full chord. Fast lines smear a little.",
-                            "Like the first pedals: darker and rougher, wobbly on chords." });
-    live.setTooltip ("Quick enough to play through. Your bent note follows a few milliseconds behind, as on a pedal. Drawn bends land late.");
-    studio.setTooltip ("For recorded tracks. Cleanest, and drawn bends land where you drew them. Too slow to play through.");
+                            "After descriptions of the first pedals: darker and rougher, wobbly on chords." });
+    live.setTooltip ("For playing through. A bent note follows about 7 ms behind on high notes, 32 ms on low strings and chords. Drawn bends land late.");
+    studio.setTooltip ("For recorded tracks. The cleaner of the two, and drawn bends land where you drew them. Too slow to play through.");
     bypass.setTooltip ("Switches the pedal off. You can automate this, like stepping on the switch.");
 
     live.setConnectedEdges (juce::Button::ConnectedOnRight);

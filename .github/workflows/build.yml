@@ -171,10 +171,10 @@ jobs:
             fi
           done
 
-  # Run by hand: Actions > Build macOS installer > Run workflow, then tick the box. The
-  # installer is already out by now, so this can't hold it up or take it away.
+  # Every pull request is tested on Apple silicon too, and so is a build that is started by hand with the
+  # box ticked. The installer has been made by now, so this can't hold it up or take it away.
   apple-silicon:
-    if: github.event_name == 'workflow_dispatch' && inputs.test_apple_silicon
+    if: github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && inputs.test_apple_silicon)
     needs: macos
     runs-on: macos-15
     timeout-minutes: 45
@@ -225,3 +225,11 @@ jobs:
         run: |
           sudo killall -9 AudioComponentRegistrar || true
           auval -strict -v aufx Ptch Hicc
+
+      - name: Validate with pluginval
+        run: |
+          curl -fsSL -o pluginval.zip https://github.com/Tracktion/pluginval/releases/download/v1.0.4/pluginval_macOS.zip
+          unzip -q pluginval.zip
+          for plugin in "/Library/Audio/Plug-Ins/VST3/Pitchy.vst3" "/Library/Audio/Plug-Ins/Components/Pitchy.component"; do
+            pluginval.app/Contents/MacOS/pluginval --strictness-level 10 --validate-in-process --timeout-ms 300000 "$plugin"
+          done
