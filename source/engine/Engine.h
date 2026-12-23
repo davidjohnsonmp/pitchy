@@ -67,10 +67,12 @@ private:
         Timing timing = Timing::live;
         bool asleep = true;
         float wet = 0.0f, dry = 1.0f;
+        float own = 0.0f;       // 0 to 1 while your own note takes over from the bent one
     };
 
     void wake (Voice&, int64_t now, Sound, Timing, double hang);
     void play (Voice&, int64_t now, float* out) noexcept;
+    bool atRest (const Voice&, int64_t) const noexcept;
     void writeControls (int64_t from, int count, const Controls&);
     void put (int64_t, float pedal) noexcept;
 
@@ -83,7 +85,7 @@ private:
     Ring choices, switches, sounds, positions;      // what was asked
     Ring speeds, wets, drys;                        // and what that comes to
     PedalLine line;
-    float pedalNow = 0.0f, smooth[2] {}, switching = 0.0f;
+    float pedalNow = 0.0f, smooth[2] {}, switching = 0.0f, giving = 0.0f;
     bool started = false, moving = false, drawing = false;
     int lastBlock = 0, longestBlock = 0;
 

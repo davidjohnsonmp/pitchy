@@ -10,6 +10,7 @@ void Engine::prepare (double sampleRate, int channelCount)
     channels = std::clamp (channelCount, 1, 2);
     studioDelay = Spectral::studioDelay (rate);
     switching = 1.0f - (float) std::exp (-1.0 / (0.0015 * rate));
+    giving = (float) (1.0 / (0.005 * rate));
     const int memory = (int) (rate * 0.75) + studioDelay * 2;
     history.prepare (rate, channels, memory);
     attacks.prepare (rate);
@@ -156,6 +157,13 @@ void Engine::wake (Voice& v, int64_t now, Sound sound, Timing timing, double han
         v.spectral.begin (history, now, studio, studioDelay, hang, sound == Sound::chords ? Lens::count - 2 : 0);
 }
 
+// Toe up on a bend is your own note, and Live has no need to work on that, or to wait for it. 1989 colours
+// even that note, as it does in Studio.
+bool Engine::atRest (const Voice& v, int64_t at) const noexcept
+{
+    return v.timing == Timing::live && v.sound != Sound::vintage && speeds[at] == 1.0f && settings[(size_t) choices[at]].group == Group::bend;
+}
+
 void Engine::play (Voice& v, int64_t now, float* out) noexcept
 {
     const bool studio = v.timing == Timing::studio;
@@ -195,6 +203,15 @@ void Engine::play (Voice& v, int64_t now, float* out) noexcept
     out[0] += v.wet * a;
     if (channels == 2)
         out[1] += v.wet * b;
+
+    // The bent voice goes on underneath your own note, so that it is ready when the pedal moves.
+    v.own = std::clamp (v.own + (atRest (v, at) ? giving : -giving), 0.0f, 1.0f);
+    if (v.own > 0.0f)
+        for (int c = 0; c < channels; ++c)
+        {
+            const float g = v.own * v.own * (3.0f - 2.0f * v.own);
+            out[c] += g * (history.channel[c][at] - out[c]);
+        }
 }
 
 void Engine::process (float* const* audio, int count, const Controls& controls)
@@ -221,6 +238,7 @@ void Engine::process (float* const* audio, int count, const Controls& controls)
             v.asleep = true;
             v.wet = wets[at];
             v.dry = drys[at];
+            v.own = atRest (v, at) ? 1.0f : 0.0f;
         };
         if (now == 0)
             become (voices[current]);
