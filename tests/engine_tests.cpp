@@ -159,11 +159,12 @@ struct Take
     }
 
     // How loud the artefacts are next to the rest, in dB. Every partial is fitted at once, 56 ms at a time.
-    // Live's bent note follows yours by a little, more at one moment than another: up to `lag`.
+    // Live's bent note follows yours by a little: up to `lag`. The delay that fits best is taken, but it is one
+    // delay for the whole take. Choosing again for every piece would step round a fault that comes back regularly.
     double artefacts (const Audio& out, double delay, double lag) const
     {
         const int size = (int) (0.056 * rate), late = (int) std::lround (delay * rate), later = (int) std::lround (lag * rate), step = (int) (0.003 * rate);
-        double wrong = 0.0, all = 0.0;
+        std::vector<double> wrong ((size_t) (later / step + 1)), all (wrong.size(), 1.0e-12);
         for (int start = 0; start + size + late + later < (int) out.size() && start + size < (int) played.size(); start += size)
         {
             bool clear = true;
@@ -214,7 +215,6 @@ struct Take
                         sum -= m[r * n + k] * m[c * n + k];
                     m[r * n + c] = r == c ? std::sqrt (std::max (1.0e-12, sum)) : sum / m[c * n + c];
                 }
-            double least = 1.0e9, whole = 1.0e-12;
             for (int extra = 0; extra <= later; extra += step)
             {
                 std::vector<double> rest ((size_t) size), v (n);
@@ -237,17 +237,14 @@ struct Take
                 for (size_t r = 0; r < n; ++r)
                     for (size_t i = 0; i < rest.size(); ++i)
                         rest[i] -= v[r] * basis[r][i];
-                const double left = dot (rest, rest);
-                if (left / loud < least / whole)
-                {
-                    least = left;
-                    whole = loud;
-                }
+                wrong[(size_t) (extra / step)] += dot (rest, rest);
+                all[(size_t) (extra / step)] += loud;
             }
-            wrong += least;
-            all += whole;
         }
-        return 10.0 * std::log10 (wrong / all + 1.0e-12);
+        double least = 1.0e9;
+        for (size_t i = 0; i < wrong.size(); ++i)
+            least = std::min (least, wrong[i] / all[i]);
+        return 10.0 * std::log10 (least + 1.0e-12);
     }
 };
 
@@ -541,7 +538,7 @@ int main()
         const auto swoop = [] (double t) { return 12.0 * std::clamp ((t - 1.0) / 0.06, 0.0, 1.0); };
         struct Case { const char* name; std::function<void (Take&, const Take::Line&)> notes; int setting; Take::Line bend; double studio, live; };   // at worst, in dB
         const Case cases[] = {
-            { "a lead line, 1 octave up", lead, 1, still (12.0), -37.0, -33.0 },
+            { "a lead line, 1 octave up", lead, 1, still (12.0), -37.0, -29.0 },
             { "a lead line, 1 octave down", lead, 7, still (-12.0), -46.0, -41.0 },
             { "a wide finger bend low down, 1 octave up", solo, 1, still (12.0), -32.0, -17.0 },
             { "a chord, 5th up", chord, 2, still (7.0), -30.0, -21.0 },

@@ -174,6 +174,7 @@ Choices::Choices (juce::AudioProcessorValueTreeState& state, const char* id, juc
     {
         auto* row = rows.add (new Row (*this, name));
         const int index = first + rows.size() - 1;
+        row->setToggleable (true);      // so that VoiceOver says which one is chosen
         row->onClick = [this, index] { attachment.setValueAsCompleteGesture ((float) index); };
         addAndMakeVisible (row);
     }
@@ -495,6 +496,7 @@ Panel::Panel (Processor& p)
     for (auto* b : { &live, &studio, &bypass })
     {
         b->setWantsKeyboardFocus (true);
+        b->setToggleable (true);
         addAndMakeVisible (*b);
     }
 

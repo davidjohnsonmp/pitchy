@@ -41,9 +41,9 @@ Projects saved with version 1.0 open in Studio, because 1.0 left everyone in Liv
 
 ## Install
 
-Every push to `main` builds an installer and puts it on the **Releases** page. Download the `.pkg` there and open it.
+Download the `.pkg` from the **Releases** page. It isn't signed with a paid Apple Developer ID, so macOS stops it each time you download a new version. The [manual](docs/MANUAL.md) shows how to open it, and how to make a first bend.
 
-It isn't signed with a paid Apple Developer ID, so macOS stops it the first time. Open **System Settings > Privacy & Security**, scroll down and click **Open Anyway**. Then restart Logic. The plug-in is under **Audio Units > Hiccup Audio**.
+The [changelog](CHANGELOG.md) says what is new in 1.1, and what got worse. Every push to `main` builds an installer and replaces the one marked "latest build".
 
 ## What it is based on
 
