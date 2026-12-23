@@ -160,12 +160,47 @@ void Spectral::startNote (const History& h, int64_t now, int64_t pick, double at
     playFrom (h, now, pick, at, length);
 }
 
-void Spectral::follow (const History& h, const Attacks& attacks, int64_t now) noexcept
+void Spectral::follow (const History& h, const Attacks& attacks, int64_t now, bool blending) noexcept
 {
+    const double at = position + Sinc::reach (1.0f) + 1.0;
+    int64_t from = now - liveTail() * 2 / 3;
+    if (blending)
+    {
+        // Your own note is about to fade into this one. Hang back by up to 2.3 ms more, to where the strings stand as they do now. That fits a note from
+        // about G3 up. Lower ones would need so much more that a pick could be heard twice.
+        const int thin = h.thin, count = (int) (0.010 * rate) / thin, most = (int) (0.0023 * rate) / thin;
+        const int64_t newest = h.newestCoarse (now), least = std::llround ((double) (now - from) + std::max (std::ceil (at), (double) (settled + 40)) - position) / thin;
+        const float* here = h.coarse.from (newest - count + 1);
+        float best = -2.0f;
+        int back = 0;
+        for (int k = 0; k <= most; ++k)
+        {
+            const float* there = h.coarse.from (newest - count + 1 - least - k);
+            float xy = 0.0f, yy = 1.0e-12f;
+            for (int i = 0; i < count; ++i)
+            {
+                xy += here[i] * there[i];
+                yy += there[i] * there[i];
+            }
+            const float fit = xy / std::sqrt (yy);
+            if (fit > best)
+            {
+                best = fit;
+                back = k;
+            }
+        }
+        from -= back * thin;
+        // What is playing now has to last until the other has faded in.
+        if (following())
+        {
+            copyEnd = std::max (copyEnd, std::max ((int64_t) std::llround (at), settled + 40));
+            copyNote (h, now);
+        }
+    }
     open = true;
     opening = attacks.last (now);
     heard = now;
-    playFrom (h, now, now - liveTail() * 2 / 3, position + Sinc::reach (1.0f) + 1.0, 1);
+    playFrom (h, now, from, at, 1);
 }
 
 // Studio: the moment of the recording that ought to sound at this place.
@@ -189,8 +224,9 @@ bool Spectral::playOn (int64_t now, int64_t need, int64_t pick, const float* spe
         copyEnd = std::max (copyEnd, need);
         return true;
     }
+    // A tenth of a second is what the start of a note needs. After that the frames are as clean, and on time.
     const int64_t further = std::max (copyEnd + 64, need), moment = further + hearing;
-    if (std::abs ((double) moment - clockAt (further, now, speed, known)) > most || (pick != Attacks::none && moment + (int) (0.0072 * rate) + 48 > pick))
+    if (further - noteAt > (int64_t) (0.130 * rate) || std::abs ((double) moment - clockAt (further, now, speed, known)) > most || (pick != Attacks::none && moment + (int) (0.0072 * rate) + 48 > pick))
         return false;
     for (int i = 0, end = std::min (known, (int) stepsToCover ((double) further - position, speed, known) + (int) (0.035 * rate)); i < end; i += 64)
         if (! small (speed[i]))

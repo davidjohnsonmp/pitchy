@@ -33,7 +33,8 @@ public:
     void hangBack (double samples) noexcept { hang = samples; }
 
     // Live, while nobody hears it: get right behind the guitar again, on the recording itself.
-    void follow (const History&, const Attacks&, int64_t now) noexcept;
+    // `blending` is for when it is about to be heard with the guitar for a moment.
+    void follow (const History&, const Attacks&, int64_t now, bool blending) noexcept;
     bool following() const noexcept { return copying && open; }
 
     // `known` says how many values of `speed` hold, counting from the first. Beyond `count`
