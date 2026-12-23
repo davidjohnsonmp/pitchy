@@ -120,7 +120,7 @@ void Spectral::begin (const History& h, const Attacks& attacks, int64_t now, boo
     nextCentre = previousCentre = copyEnd = start;
     fresh = true;
     lead = 0.0;
-    gate = 1.0f;
+    gate = presence = 1.0f;
     // The recording itself comes first. Frames alone would take several at once to get going.
     const int64_t from = now - (studio ? (int64_t) target : Sinc::reach (1.0f) + liveTail() + 8) - (int64_t) hang;
     open = true;
@@ -141,9 +141,19 @@ void Spectral::sweep (int64_t howMany) noexcept
 
 void Spectral::settle (int64_t upTo) noexcept
 {
+    const float step = 1.0f / (float) softness();
     for (; settled < upTo; ++settled)
     {
-        const float w = weight[settled], g = w > 1.0e-4f ? 1.0f / std::max (w, 0.02f) : 0.0f;
+        const float w = weight[settled];
+        float g = w > 1.0e-4f ? 1.0f / std::max (w, 0.02f) : 0.0f;
+        // A pedal stamped the moment you pick can leave Live nothing to play for a few milliseconds. Come back from that softly.
+        if (g == 0.0f)
+            presence = 0.0f;
+        else if (presence < 1.0f)
+        {
+            presence = std::min (1.0f, presence + step);
+            g *= 0.5f - 0.5f * std::cos (pi * presence);
+        }
         for (int c = 0; c < channels; ++c)
         {
             done[c].set (settled, sum[c][settled] * g);

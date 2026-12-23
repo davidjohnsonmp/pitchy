@@ -101,6 +101,7 @@ private:
     int64_t opening = Attacks::none;    // the pick of the note, which the frames don't look back past
     int64_t heard = Attacks::none;      // a pick up to here belongs to the same attack
     int tail = 0;                       // how long the recording takes to fade once it has ended
+    float presence = 1.0f;          // comes back softly after a hole
     float gate = 1.0f, closing = 0.02f; // Live: shuts when the strings are damped, and how quickly
     double lead = 0.0;                  // how far ahead of its proper time it was by then
     bool eased = false;                 // whether the frames make that up little by little
