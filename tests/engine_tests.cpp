@@ -160,12 +160,13 @@ struct Take
 
     // How loud the artefacts are next to the rest, in dB. Every partial is fitted at once, 56 ms at a time.
     // Live's bent note follows yours by a little: up to `lag`. The delay that fits best is taken, but it is one
-    // delay for the whole take. Choosing again for every piece would step round a fault that comes back regularly.
+    // delay for the whole take, and the pieces overlap. Otherwise a fault that comes back regularly could be
+    // stepped round, or hide in between.
     double artefacts (const Audio& out, double delay, double lag) const
     {
         const int size = (int) (0.056 * rate), late = (int) std::lround (delay * rate), later = (int) std::lround (lag * rate), step = (int) (0.003 * rate);
         std::vector<double> wrong ((size_t) (later / step + 1)), all (wrong.size(), 1.0e-12);
-        for (int start = 0; start + size + late + later < (int) out.size() && start + size < (int) played.size(); start += size)
+        for (int start = 0; start + size + late + later < (int) out.size() && start + size < (int) played.size(); start += size / 2)
         {
             bool clear = true;
             for (const double p : picks)
@@ -539,7 +540,7 @@ int main()
         struct Case { const char* name; std::function<void (Take&, const Take::Line&)> notes; int setting; Take::Line bend; double studio, live; };   // at worst, in dB
         const Case cases[] = {
             { "a lead line, 1 octave up", lead, 1, still (12.0), -37.0, -29.0 },
-            { "a lead line, 1 octave down", lead, 7, still (-12.0), -46.0, -41.0 },
+            { "a lead line, 1 octave down", lead, 7, still (-12.0), -44.0, -39.0 },
             { "a wide finger bend low down, 1 octave up", solo, 1, still (12.0), -32.0, -17.0 },
             { "a chord, 5th up", chord, 2, still (7.0), -30.0, -21.0 },
             { "a chord, 1 octave down", chord, 7, still (-12.0), -37.0, -33.0 },
@@ -564,8 +565,8 @@ int main()
     }
 
     // The first tenth of a second of a small bend, as in a guitar that is tuned down. The recording itself can be
-    // played for that long, which is far cleaner than frames can be so soon after a pick. The only window the
-    // measure finds here runs from 18 to 74 ms after the pick. Live can't do this upwards.
+    // played for that long, which is far cleaner than frames can be so soon after a pick. The measure
+    // finds two pieces here, 18 to 74 and 46 to 102 ms after the pick. Live can't do this upwards.
     for (const auto timing : timings)
         for (const double semitones : { -2.0, -1.0, 1.0, 2.0 })
         {
@@ -575,9 +576,9 @@ int main()
             for (const auto& strings : { std::vector<double> { 82.41, 123.47, 146.83, 196.0, 246.94 }, { 61.74, 92.5, 123.47 } })
             {
                 Take take;
-                take.played.resize ((size_t) (rate * 0.27));
+                take.played.resize ((size_t) (rate * 0.278));
                 for (const double hz : strings)
-                    take.add (hz, 0.15, 0.12, [semitones] (double) { return semitones; }, [] (double) { return 0.0; }, 0.1);
+                    take.add (hz, 0.15, 0.128, [semitones] (double) { return semitones; }, [] (double) { return 0.0; }, 0.1);
                 take.played.resize ((size_t) (rate * 0.5));
                 const auto out = run (take.played, rate, [&] (double) { return with (semitones < 0.0 ? 4 : 1, Sound::classic, timing, (float) (semitones < 0.0 ? semitones / -2.0 : semitones / 12.0)); }, 64);
                 Engine e;
