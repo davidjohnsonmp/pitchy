@@ -34,7 +34,10 @@ void Engine::reset()
     lastBlock = longestBlock = 0;
     swap = 1.0;
     for (auto& v : voices)
+    {
         v.asleep = true;
+        v.spectral.clear();
+    }
 }
 
 // The pedal is here at this moment, whatever setting was chosen then.
@@ -154,7 +157,7 @@ void Engine::wake (Voice& v, int64_t now, Sound sound, Timing timing, double han
     if (sound == Sound::vintage)
         v.vintage.begin (history, now, { studio, (double) studioDelay, hang });
     else
-        v.spectral.begin (history, now, studio, studioDelay, hang, sound == Sound::chords ? Lens::count - 2 : 0);
+        v.spectral.begin (history, attacks, now, studio, studioDelay, hang, sound == Sound::chords ? Lens::count - 2 : 0);
 }
 
 // Toe up on a bend is your own note, and Live has no need to work on that, or to wait for it. 1989 colours

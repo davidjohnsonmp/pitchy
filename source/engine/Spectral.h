@@ -23,13 +23,14 @@ class Spectral
 {
 public:
     void prepare (double sampleRate, int channels);
+    void clear();       // as if nothing had ever been played. Not for while it plays
 
     // How far behind Studio has to sit, in samples.
     static int studioDelay (double sampleRate) noexcept;
 
     // `target` is Studio's delay. `hang` is how much later still the bent sound should come.
     // `shortest` is the first lens it may use: 0 for all of them, more to keep to the longer ones.
-    void begin (const History&, int64_t now, bool studio, double target, double hang, int shortest);
+    void begin (const History&, const Attacks&, int64_t now, bool studio, double target, double hang, int shortest);
     void hangBack (double samples) noexcept { hang = samples; }
 
     // Live, while nobody hears it: get right behind the guitar again, on the recording itself.
@@ -59,6 +60,7 @@ private:
     double holdFor (float speed) const noexcept;
     int liveTail() const noexcept { return (int) (0.002 * rate); }
     void lookAgain (int64_t now) noexcept;
+    void sweep (int64_t howMany) noexcept;
     int64_t noteStart() const noexcept { return opening == Attacks::none ? opening : opening + pickNoise; }
     const Lens& lens() const noexcept { return lenses[(size_t) focus.now()]; }
     int lookAhead() const noexcept { return lens().ahead[(size_t) look]; }
@@ -84,6 +86,8 @@ private:
     double position = 0.0;
     int64_t finished = 0;           // nothing more will be added before this
     int64_t settled = 0;            // and up to here it is ready to play
+    int64_t written = 0;            // nothing has been put from here on
+    int64_t stale = 0, staleEnd = 0;    // what is left between these is from before the last start, and has to go
     int64_t previousCentre = 0, nextCentre = 0;
     int64_t hearing = 0;            // add this to `position` for the moment of the recording it holds
     bool fresh = true;              // no previous frame to carry on from

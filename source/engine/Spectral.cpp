@@ -62,6 +62,19 @@ void Spectral::prepare (double sampleRate, int channelCount)
         done[c].prepare (longest * 4);
     }
     weight.prepare (longest * 4);
+    clear();
+}
+
+void Spectral::clear()
+{
+    for (int c = 0; c < 2; ++c)
+    {
+        sum[c].clear();
+        done[c].clear();
+    }
+    weight.clear();
+    position = 0.0;
+    settled = finished = nextCentre = previousCentre = copyEnd = written = stale = staleEnd = 0;
 }
 
 // How much of a pick to play from the recording at the least. Live can't spare as much time for
@@ -88,7 +101,7 @@ int Spectral::hopFor (const Lens& l, float speed) const noexcept
     return std::max (6, std::min (reachFor (l, speed) / 4, l.ahead[(size_t) look] * 3 / 8));
 }
 
-void Spectral::begin (const History&, int64_t now, bool inStudio, double targetLag, double hangBack, int shortest)
+void Spectral::begin (const History& h, const Attacks& attacks, int64_t now, bool inStudio, double targetLag, double hangBack, int shortest)
 {
     studio = inStudio;
     target = targetLag;
@@ -96,20 +109,34 @@ void Spectral::begin (const History&, int64_t now, bool inStudio, double targetL
     look = studio ? Lens::studioLook : 0;
     focus.reset (now, studio, shortest);
     last = &lens();
-    for (int c = 0; c < 2; ++c)
-    {
-        sum[c].clear();
-        done[c].clear();
-    }
-    weight.clear();
-    position = 0.0;
-    settled = finished = -longest;
-    nextCentre = previousCentre = 0;
+    // Clearing it all would take as long as many samples of playing. Start on clean ground further on, and
+    // sweep up behind, a little at a time.
+    sweep (staleEnd - stale);
+    stale = settled;
+    staleEnd = std::max (settled, written);
+    const int64_t start = staleEnd + 16 * Sinc::zeros;
+    settled = finished = start - 8 * Sinc::zeros;   // twice as far back as the fastest bend reads
+    position = (double) start;
+    nextCentre = previousCentre = copyEnd = start;
     fresh = true;
-    copying = open = eased = false;
     lead = 0.0;
     gate = 1.0f;
-    note = opening = heard = Attacks::none;
+    // The recording itself comes first. Frames alone would take several at once to get going.
+    const int64_t from = now - (studio ? (int64_t) target : Sinc::reach (1.0f) + liveTail() + 8) - (int64_t) hang;
+    open = true;
+    opening = attacks.last (from);
+    heard = from;
+    playFrom (h, now, from, position, studio ? (int) (0.012 * rate) : 1);
+}
+
+void Spectral::sweep (int64_t howMany) noexcept
+{
+    for (const int64_t end = std::min (staleEnd, stale + howMany); stale < end; ++stale)
+    {
+        for (int c = 0; c < channels; ++c)
+            sum[c].set (stale, 0.0f);
+        weight.set (stale, 0.0f);
+    }
 }
 
 void Spectral::settle (int64_t upTo) noexcept
@@ -132,7 +159,7 @@ void Spectral::playFrom (const History& h, int64_t now, int64_t from, double at,
     const int soft = studio ? 96 : 40;
     const int64_t place = std::max ((int64_t) std::llround (at), settled + soft);
     // Fade out whatever the last note still had to say.
-    for (int64_t s = place - soft; s <= std::max (nextCentre, copyEnd) + longest; ++s)
+    for (int64_t s = place - soft; s < written; ++s)
     {
         const float w = weight[s], g = s < place ? 0.5f + 0.5f * std::cos (pi * (float) (s - place + soft) / (float) soft) : 0.0f;
         for (int c = 0; c < channels; ++c)
@@ -253,6 +280,7 @@ void Spectral::copyNote (const History& h, int64_t now) noexcept
         weight.set (copied, weight[copied] + g);
     }
     finished = std::min (copied, copyEnd);
+    written = std::max (written, copied);
 }
 
 // Both channels of the recording around `centre`, without the pick, which has been copied.
@@ -519,6 +547,7 @@ void Spectral::addFrame (const History& h, int64_t centre, int64_t end, float sp
         weight.set (s, weight[s] + keep * window[(size_t) i]);
     }
 
+    written = std::max (written, nextCentre + on);
     std::swap (previous, next);
     last = &l;
     hearing = centre - nextCentre;
@@ -536,6 +565,7 @@ void Spectral::process (const History& h, const Attacks& attacks, int64_t first,
     {
         const int64_t now = first + i;
         const float speed = speeds[i];
+        sweep (48);
         focus.listen (h, attacks, lenses, now);
         if (! studio && (i & 7) == 0)
         {
@@ -549,6 +579,9 @@ void Spectral::process (const History& h, const Attacks& attacks, int64_t first,
         }
         const int64_t need = (int64_t) std::floor (position) + Sinc::reach (speed) + 2;
         for (int guard = 0; finished < need && guard < 200; ++guard)
+            advance (h, attacks, now, need, speeds + i, known - i);
+        // Frames come in a bunch when a pick has just played. Studio can make them a little early, one at a time.
+        if (studio && now % (longest / 128) == 0 && finished < need + (int64_t) (0.008 * rate * (double) speed))
             advance (h, attacks, now, need, speeds + i, known - i);
         settle (std::min (finished, need));
         // Never read past what is finished, however the pedal was stamped.
