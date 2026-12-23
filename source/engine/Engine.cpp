@@ -206,6 +206,8 @@ void Engine::play (Voice& v, int64_t now, float* out) noexcept
 
     // The bent voice goes on underneath your own note, so that it is ready when the pedal moves.
     v.own = std::clamp (v.own + (atRest (v, at) ? giving : -giving), 0.0f, 1.0f);
+    if (v.own >= 1.0f && ! v.spectral.following())
+        v.spectral.follow (history, attacks, now);
     if (v.own > 0.0f)
         for (int c = 0; c < channels; ++c)
         {

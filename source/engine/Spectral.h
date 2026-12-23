@@ -7,8 +7,9 @@
 // the pitch can sweep as smoothly as tape. Stretching works on overlapping frames: each new
 // frame is cut from the right moment of the recording, and each spectral peak in it is turned
 // in phase until it carries on from the frame before. How long a frame is changes with what
-// you play (see Focus.h). Picks are never stretched. They are copied straight from the
-// recording, and the frames take over once the strings are ringing.
+// you play (see Focus.h). Picks are never stretched. From a pick on, the recording itself is
+// played, for as long as the bend has not carried it far from its proper time. A small bend takes
+// a tenth of a second to do that. Then the frames take over.
 #pragma once
 
 #include "Attacks.h"
@@ -31,14 +32,21 @@ public:
     void begin (const History&, int64_t now, bool studio, double target, double hang, int shortest);
     void hangBack (double samples) noexcept { hang = samples; }
 
+    // Live, while nobody hears it: get right behind the guitar again, on the recording itself.
+    void follow (const History&, const Attacks&, int64_t now) noexcept;
+    bool following() const noexcept { return copying && open; }
+
     // `known` says how many values of `speed` hold, counting from the first. Beyond `count`
     // they are the future, which Studio knows.
     void process (const History&, const Attacks&, int64_t first, const float* speed, int count, int known, float* const* out) noexcept;
 
 private:
-    void advance (const History&, const Attacks&, int64_t now, const float* speed, int known) noexcept;
+    void advance (const History&, const Attacks&, int64_t now, int64_t need, const float* speed, int known) noexcept;
     void startNote (const History&, int64_t now, int64_t pick, double at, float speed) noexcept;
+    void playFrom (const History&, int64_t now, int64_t from, double at, int length) noexcept;
     void copyNote (const History&, int64_t now) noexcept;
+    bool playOn (int64_t now, int64_t need, int64_t pick, const float* speed, int known) noexcept;
+    double clockAt (int64_t place, int64_t now, const float* speed, int known) const noexcept;
     void addFrame (const History&, int64_t centre, int64_t end, float speed) noexcept;
     void view (const History&, const Lens&, int64_t centre, int64_t end, Spectrum&) noexcept;
     void turn (const Lens&, const Lens& older) noexcept;
@@ -48,8 +56,8 @@ private:
     int reachFor (const Lens&, float speed) const noexcept;
     int backFor (const Lens&, float speed) const noexcept;
     double holdFor (float speed) const noexcept;
-    int tailLength() const noexcept;
-    int64_t noteStart() const noexcept { return note == Attacks::none ? note : note + pickNoise; }
+    int liveTail() const noexcept { return (int) (0.002 * rate); }
+    int64_t noteStart() const noexcept { return opening == Attacks::none ? opening : opening + pickNoise; }
     const Lens& lens() const noexcept { return lenses[(size_t) focus.now()]; }
     int lookAhead() const noexcept { return lens().ahead[(size_t) look]; }
 
@@ -78,8 +86,13 @@ private:
     int64_t hearing = 0;            // add this to `position` for the moment of the recording it holds
     bool fresh = true;              // no previous frame to carry on from
 
-    // The note being played: where its pick is in the recording, and where in the stretched sound.
+    // The recording as it is: from where it is played, and where that is in the stretched sound.
     int64_t note = Attacks::none, noteAt = 0, copied = 0, copyEnd = 0;
-    bool copying = false;
+    int64_t opening = Attacks::none;    // the pick of the note, which the frames don't look back past
+    int64_t heard = Attacks::none;      // a pick up to here belongs to the same attack
+    int tail = 0;                       // how long the recording takes to fade once it has ended
+    double lead = 0.0;                  // how far ahead of its proper time it was by then
+    bool eased = false;                 // whether the frames make that up little by little
+    bool copying = false, open = false; // open while it may still go on
 };
 } // namespace pitchy
