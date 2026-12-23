@@ -336,6 +336,62 @@ int main()
         }
     }
 
+    // Live has nothing to do to your own note at toe up, and doesn't touch it. A bend and back leaves it as it was.
+    for (const auto sound : { Sound::classic, Sound::chords })
+    {
+        const auto out = run (a3, rate, [&] (double t) { return with (4, sound, Timing::live, t > 0.7 && t < 0.9 ? 1.0f : 0.0f); }, 64);
+        double difference = 0.0;
+        for (size_t i = 0; i < out.size(); ++i)
+            if (i < (size_t) (0.69 * rate) || i > (size_t) (0.93 * rate))
+                difference = std::max (difference, (double) std::abs (out[i] - a3[i]));
+        check (difference < 1.0e-6, std::string (nameOf (sound)) + " Live: toe up is your guitar alone, with no delay");
+    }
+
+    // What counts as a pick. A chord that is left to ring comes round to its loudest again and again, and isn't one.
+    {
+        const auto picksIn = [&] (const Audio& played)
+        {
+            Attacks a;
+            a.prepare (rate);
+            std::vector<double> all;
+            int64_t last = Attacks::none;
+            for (size_t i = 0; i < played.size(); ++i)
+            {
+                a.push (played[i], (int64_t) i);
+                if (const auto n = a.last ((int64_t) i); n != last)
+                    all.push_back ((double) (last = n) / rate);
+            }
+            return all;
+        };
+        const auto unbent = [] (double) { return 0.0; };
+        int extra = 0, played = 0, heard = 0;
+        for (const auto& strings : { std::vector<double> { 61.74, 92.5, 123.47 }, { 55.0, 82.41, 110.0 }, { 82.41, 123.47, 146.83, 196.0, 246.94 }, { 65.41, 98.0, 130.81, 164.81, 246.94 }, { 61.74, 82.41 } })
+            for (int k = 0; k < 6; ++k)
+            {
+                Take t;
+                t.played.resize ((size_t) (rate * 2.4));
+                for (const double hz : strings)
+                    t.add (hz + 0.13 * k, 0.1, 2.25, unbent, unbent, 0.1);
+                extra += (int) picksIn (t.played).size() - 1;
+            }
+        for (int k = 0; k < 4; ++k)
+        {
+            Take t;
+            t.played.resize ((size_t) (rate * 2.0));
+            const double step[] = { 0, 3, 5, 7, 10, 12, 15, 12, 10, 7, 5, 3 };
+            for (int i = 0; i < 14; ++i)
+                t.add ((164.8 + 0.1 * k) * std::exp2 (step[i % 12] / 12.0), 0.1 + 0.125 * i, 0.1225, unbent);
+            const auto got = picksIn (t.played);
+            for (const double p : t.picks)
+            {
+                ++played;
+                heard += std::any_of (got.begin(), got.end(), [p] (double g) { return std::abs (g - p) < 0.005; }) ? 1 : 0;
+            }
+        }
+        check (extra == 0, "held chords: " + std::to_string (extra) + " picks heard that weren't played, in 30 chords");
+        check (heard >= played * 9 / 10, "a line of even picks: " + std::to_string (heard) + " of " + std::to_string (played) + " heard within 5 ms");
+    }
+
     // The switch, and the timing Logic relies on.
     for (const auto timing : timings)
     {
@@ -509,6 +565,30 @@ int main()
             }
         }
     }
+
+    // The first tenth of a second of a small bend, as in a guitar that is tuned down. The recording itself can be
+    // played for that long, which is far cleaner than frames can be so soon after a pick. The only window the
+    // measure finds here runs from 18 to 74 ms after the pick. Live can't do this upwards.
+    for (const auto timing : timings)
+        for (const double semitones : { -2.0, -1.0, 1.0, 2.0 })
+        {
+            if (timing == Timing::live && semitones > 0.0)
+                continue;
+            double worst = -1000.0;
+            for (const auto& strings : { std::vector<double> { 82.41, 123.47, 146.83, 196.0, 246.94 }, { 61.74, 92.5, 123.47 } })
+            {
+                Take take;
+                take.played.resize ((size_t) (rate * 0.27));
+                for (const double hz : strings)
+                    take.add (hz, 0.15, 0.12, [semitones] (double) { return semitones; }, [] (double) { return 0.0; }, 0.1);
+                take.played.resize ((size_t) (rate * 0.5));
+                const auto out = run (take.played, rate, [&] (double) { return with (semitones < 0.0 ? 4 : 1, Sound::classic, timing, (float) (semitones < 0.0 ? semitones / -2.0 : semitones / 12.0)); }, 64);
+                Engine e;
+                e.prepare (rate, 1);
+                worst = std::max (worst, take.artefacts (out, e.latency (timing) / rate, timing == Timing::studio ? 0.0 : 0.012));
+            }
+            check (worst < -50.0, std::string (nameOf (timing)) + ", a chord just picked, " + text (semitones, 0) + " semitones: artefacts " + text (-worst) + " dB down");
+        }
 
     // Strings stopped dead have to stop. Nothing may ring on because the engine still has it in view.
     for (const auto sound : { Sound::classic, Sound::chords })
