@@ -76,8 +76,7 @@ void Vintage::followPitch (const History& h, int64_t now) noexcept
         {
             const float bend = fits[j - 1] - 2.0f * fits[j] + fits[j + 1];
             const double part = bend < -1.0e-6f ? 0.5 * (double) (fits[j - 1] - fits[j + 1]) / (double) bend : 0.0;
-            const double tick = rate / oldClock;
-            const double seen = std::round ((j + part) * thin / tick) * tick;
+            const double seen = (j + part) * thin;
             if (std::abs (seen - candidate) < 0.03 * seen)
                 period = seen;
             candidate = seen;

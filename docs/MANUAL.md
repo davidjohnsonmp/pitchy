@@ -73,7 +73,7 @@ Your interface and Logic's buffer add their own delay to this. Move the pedal by
 - Wide bends of low chords in **Live** are the hardest case, and the least clean.
 - Very soft picks in fast lines are sometimes missed. Their attack comes out softer.
 - If Logic gives the pedal's place only once per buffer, lines with corners closer than 60 ms are not followed exactly.
-- 1989 is up to 45 cents flat on high notes with the widest downward bend.
+- 1989 is up to 24 cents flat on low notes three octaves down, where little of the note itself is left to hear.
 
 ## 7. If something goes wrong
 

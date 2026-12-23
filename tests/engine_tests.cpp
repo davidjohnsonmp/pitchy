@@ -305,6 +305,25 @@ int main()
             check (worst <= (sound == Sound::vintage ? 12.0 : 4.0), std::string (nameOf (sound)) + " " + nameOf (timing) + ": all bends and harmonies in tune, worst " + std::to_string ((int) worst) + " cents " + (worst > 0 ? "(" + where + ")" : ""));
         }
 
+    // 1989 joins its two playing points a whole number of cycles apart. High up the neck a cycle is so short that
+    // the least error in it is heard as a wrong pitch, most of all on the widest bends.
+    for (const double hz : { 659.26, 987.77 })
+    {
+        Audio high ((size_t) (rate * 1.6));
+        pluck (high, rate, hz, 0.2);
+        for (const auto timing : timings)
+        {
+            double worst = 0.0;
+            for (int i = 0; i < 10; ++i)
+            {
+                const double wanted = hz * ratioOf (settings[(size_t) i].toeDown);
+                const auto out = run (high, rate, [&] (double) { return with (i, Sound::vintage, timing, 1.0f); });
+                worst = std::max (worst, std::abs (1200.0 * std::log2 (peakNear (out, rate, wanted, 0.6, 1.5) / wanted)));
+            }
+            check (worst <= 12.0, std::string ("1989 ") + nameOf (timing) + ", a note of " + text (hz, 0) + " Hz: ten bends in tune, worst " + text (worst, 1) + " cents");
+        }
+    }
+
     // Harmony keeps your own note and adds the other as loud. Detune brings in its copy with the pedal.
     {
         const auto out = run (a3, rate, [] (double) { return with (14, Sound::chords, Timing::studio, 0.0f); });

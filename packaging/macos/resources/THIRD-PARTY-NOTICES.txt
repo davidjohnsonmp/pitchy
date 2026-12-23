@@ -1,7 +1,7 @@
 PITCHY BY HICCUP AUDIO: LICENCES OF WHAT IS INSIDE
 
 Pitchy itself is free software under the GNU Affero General Public License, version 3 or later. The text is in
-LICENSE, beside this file. The source is at https://github.com/davidjohnsonmp/whammy
+LICENSE, beside this file. The source is at https://github.com/davidjohnsonmp/Pitchy
 
 It is built with JUCE 9.0.4 (https://juce.com), Copyright (c) Raw Material Software Limited, used here under the
 GNU Affero General Public License, version 3. Pitchy changes JUCE's Audio Unit wrapper in one place, so that
