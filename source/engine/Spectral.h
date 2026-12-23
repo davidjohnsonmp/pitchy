@@ -57,6 +57,7 @@ private:
     int backFor (const Lens&, float speed) const noexcept;
     double holdFor (float speed) const noexcept;
     int liveTail() const noexcept { return (int) (0.002 * rate); }
+    void lookAgain (int64_t now) noexcept;
     int64_t noteStart() const noexcept { return opening == Attacks::none ? opening : opening + pickNoise; }
     const Lens& lens() const noexcept { return lenses[(size_t) focus.now()]; }
     int lookAhead() const noexcept { return lens().ahead[(size_t) look]; }
@@ -91,6 +92,7 @@ private:
     int64_t opening = Attacks::none;    // the pick of the note, which the frames don't look back past
     int64_t heard = Attacks::none;      // a pick up to here belongs to the same attack
     int tail = 0;                       // how long the recording takes to fade once it has ended
+    float gate = 1.0f, closing = 0.02f; // Live: shuts when the strings are damped, and how quickly
     double lead = 0.0;                  // how far ahead of its proper time it was by then
     bool eased = false;                 // whether the frames make that up little by little
     bool copying = false, open = false; // open while it may still go on

@@ -590,20 +590,22 @@ int main()
             check (worst < -50.0, std::string (nameOf (timing)) + ", a chord just picked, " + text (semitones, 0) + " semitones: artefacts " + text (-worst) + " dB down");
         }
 
-    // Strings stopped dead have to stop. Nothing may ring on because the engine still has it in view.
+    // Strings stopped dead have to stop. Nothing may ring on because the engine still has it in view, or, in Live,
+    // because it is still on its way.
     for (const auto sound : { Sound::classic, Sound::chords })
-        for (const int s : { 1, 7 })
-        {
-            Take take;
-            take.played.resize ((size_t) (rate * 1.2));
-            for (const double hz : { 82.4, 123.5, 164.8 })
-                take.add (hz, 0.1, 0.5, [] (double) { return 0.0; });
-            const auto out = run (take.played, rate, [&] (double) { return with (s, sound, Timing::studio, 1.0f); });
-            Engine e;
-            e.prepare (rate, 1);
-            const double stop = 0.6 + e.latency (Timing::studio) / rate, left = decibels (rms (out, rate, stop + 0.015, stop + 0.06) / rms (out, rate, stop - 0.2, stop - 0.05));
-            check (left < -38.0, std::string (nameOf (sound)) + " Studio, " + settings[(size_t) s].name + ": a damped chord is " + text (-left) + " dB down 15 ms later");
-        }
+        for (const auto timing : timings)
+            for (const int s : { 1, 7 })
+            {
+                Take take;
+                take.played.resize ((size_t) (rate * 1.2));
+                for (const double hz : { 82.4, 123.5, 164.8 })
+                    take.add (hz, 0.1, 0.5, [] (double) { return 0.0; });
+                const auto out = run (take.played, rate, [&] (double) { return with (s, sound, timing, 1.0f); });
+                Engine e;
+                e.prepare (rate, 1);
+                const double stop = 0.6 + e.latency (timing) / rate, left = decibels (rms (out, rate, stop + 0.015, stop + 0.06) / rms (out, rate, stop - 0.2, stop - 0.05));
+                check (left < -38.0, std::string (nameOf (sound)) + " " + nameOf (timing) + ", " + settings[(size_t) s].name + ": a damped chord is " + text (-left) + " dB down 15 ms later");
+            }
 
     // When a bend lands, against when it was drawn. Hosts say where the pedal is once per block, some cut
     // a block short at a corner or a jump, and some send the line itself.
@@ -748,6 +750,23 @@ int main()
                 }
                 check (worst < 0.05, std::string (nameOf (sound)) + " " + nameOf (timing) + ": random stamping doesn't click, " + std::to_string (worst).substr (0, 6));
             }
+        // A low chord that beats, with the pedal leaving rest and coming back again and again, in 20 ms. Live changes
+        // over between your own note, the recording and the frames all the time.
+        Audio beating ((size_t) (rate * 6.0));
+        for (const double hz : { 61.74, 92.5, 123.47 })
+            for (int k = 1; k <= 8; ++k)
+                for (size_t i = 0; i < beating.size(); ++i)
+                    beating[i] += (float) (0.2 / 3.0 / k * std::sin (2.0 * pi * hz * k * (double) i / rate + k * k + hz));
+        for (const auto sound : { Sound::classic, Sound::chords })
+            for (const int s : { 1, 2, 4 })
+            {
+                const auto out = run (beating, rate, [s, sound] (double t) { const double x = std::fmod (t, 0.473); return with (s, sound, Timing::live, (float) std::clamp (x < 0.24 ? x / 0.02 : (0.26 - x) / 0.02, 0.0, 1.0)); }, 32);
+                double worst = 0.0;
+                for (size_t i = (size_t) (0.3 * rate); i < out.size(); ++i)
+                    worst = std::max (worst, std::abs (out[i] - 3.0 * out[i - 1] + 3.0 * out[i - 2] - (double) out[i - 3]));
+                check (worst < 0.003, std::string (nameOf (sound)) + " Live, " + settings[(size_t) s].name + ": leaving rest and coming back doesn't click, " + std::to_string (worst).substr (0, 6));
+            }
+
         // And changing sound or timing while it plays.
         int step = 0;
         const auto out = run (steady, rate, [&] (double) { const int k = step++ / 60; return with (1, sounds[k % 3], timings[(k / 3) % 2], 0.6f); }, 128);

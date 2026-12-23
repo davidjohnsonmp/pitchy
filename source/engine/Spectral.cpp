@@ -44,6 +44,7 @@ void Spectral::prepare (double sampleRate, int channelCount)
     channels = channelCount;
     longest = Lens::longest (sampleRate);
     pickNoise = (int) (0.005 * rate);
+    closing = 1.0f - (float) std::exp (-1.0 / (0.001 * rate));
     for (int i = 0; i < Lens::count; ++i)
         lenses[(size_t) i].prepare (longest, i);
     focus.prepare (rate, longest);
@@ -107,6 +108,7 @@ void Spectral::begin (const History&, int64_t now, bool inStudio, double targetL
     fresh = true;
     copying = open = eased = false;
     lead = 0.0;
+    gate = 1.0f;
     note = opening = heard = Attacks::none;
 }
 
@@ -229,6 +231,15 @@ void Spectral::view (const History& h, const Lens& l, int64_t centre, int64_t en
     l.transform (workRe.data(), workIm.data(), to.re[0].data(), to.im[0].data(), to.re[1].data(), to.im[1].data());
 }
 
+// Live: a note that has rung on for a while can wait a little longer for each frame.
+void Spectral::lookAgain (int64_t now) noexcept
+{
+    const int64_t since = opening == Attacks::none ? lens().size : now - opening;
+    look = 0;
+    while (look < Lens::longestLiveLook && lens().ahead[(size_t) look + 1] * 2 <= since)
+        ++look;
+}
+
 void Spectral::advance (const History& h, const Attacks& attacks, int64_t now, int64_t need, const float* speed, int known) noexcept
 {
     if (copying)
@@ -263,10 +274,10 @@ void Spectral::advance (const History& h, const Attacks& attacks, int64_t now, i
         // The strings are ringing. Hand over to the frames.
         copying = false;
         lead = studio ? (double) (copyEnd + hearing) - clockAt (copyEnd, now, speed, known) : 0.0;
-        if (! studio)
-            look = 0;
         const int64_t ringing = note + (copyEnd - noteAt);
         focus.use (focus.choose (ringing, opening), opening);
+        if (! studio)
+            lookAgain (now);
         last = &lens();
         const int64_t centre = std::min (ringing, now - lookAhead()), pick = attacks.next (heard);
         view (h, lens(), centre, pick == Attacks::none || pick <= centre ? INT64_MAX / 4 : pick, previous);
@@ -284,11 +295,7 @@ void Spectral::advance (const History& h, const Attacks& attacks, int64_t now, i
     {
         const int64_t mine = attacks.last (now);
         focus.use (focus.choose (now, mine), mine);
-        // A note that has rung on for a while can wait a little longer for each frame.
-        const int64_t since = opening == Attacks::none ? lens().size : now - opening;
-        look = 0;
-        while (look < Lens::longestLiveLook && lens().ahead[(size_t) look + 1] * 2 <= since)
-            ++look;
+        lookAgain (now);
         // The older lens has to see this frame too, one step earlier.
         centre = now - std::max<int64_t> (lookAhead(), last->ahead[(size_t) look] - (nextCentre - previousCentre)) - (int64_t) hang;
     }
@@ -515,11 +522,13 @@ void Spectral::process (const History& h, const Attacks& attacks, int64_t first,
         sinc.read (done, channels, position, speed, v);
         if (! studio)
         {
-            // While strings ring, Live runs a little behind. When you damp them, don't let that show.
-            const float then = h.level[(int64_t) position + hearing], level = h.level[now];
-            const float g = 2.5f * level < then ? std::sqrt (2.5f * level / then) : 1.0f;
-            v[0] *= g;
-            v[1] *= g;
+            // While strings ring, Live runs a little behind. When you damp them, don't let that show: never be much
+            // louder than you are now, and stop when you have stopped. The beating of a chord does neither.
+            const float then = h.level[(int64_t) position + hearing] + 1.0e-20f;
+            const float wish = std::min (1.0f, std::sqrt (2.5f * h.level[now] / then)) * std::min (1.0f, 250.0f * h.lately[now] / then);
+            gate += closing * (wish - gate);
+            v[0] *= gate;
+            v[1] *= gate;
         }
         for (int c = 0; c < channels; ++c)
             out[c][i] = v[c];

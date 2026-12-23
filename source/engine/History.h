@@ -51,6 +51,8 @@ struct History
         mid.prepare (minimumLength);
         bright.prepare (minimumLength);
         level.prepare (minimumLength);
+        lately.prepare (minimumLength);
+        window = (int) (0.014 * sampleRate);
         easing = 1.0f - (float) std::exp (-1.0 / (0.008 * sampleRate));
         thin = std::max (1, (int) std::lround (sampleRate / 11500.0));
         coarse.prepare (minimumLength / thin + 1);
@@ -73,6 +75,8 @@ struct History
         mid.clear();
         bright.clear();
         level.clear();
+        lately.clear();
+        running = 0.0;
         coarse.clear();
         written = 0;
     }
@@ -84,6 +88,9 @@ struct History
         bright.set (written, m - 0.92f * mid[written - 1]);
         mid.set (written, m);
         level.set (written, level[written - 1] + easing * (m * m - level[written - 1]));
+        const float gone = mid[written - window];
+        running = std::max (0.0, running + (double) m * m - (double) gone * gone);
+        lately.set (written, (float) (running / window));
         if (written >= half && (written - half) % thin == 0)
         {
             const float* x = mid.from (written - 2 * half);
@@ -100,11 +107,14 @@ struct History
     int channels = 1, thin = 4, half = 16;
     Ring channel[2], mid, bright;
     Ring level;             // how loud it is, as power
+    Ring lately;            // the same, but of the last 14 ms and nothing before them, so that silence shows at once
     Ring coarse;            // coarse[k] sits at sample k * thin
     int64_t written = 0;    // samples so far; the newest is written - 1
 
 private:
     float easing = 0.0f;
+    int window = 672;
+    double running = 0.0;
     std::vector<float> filter;
 };
 
