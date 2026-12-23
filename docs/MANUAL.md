@@ -100,6 +100,7 @@ The [changelog](../CHANGELOG.md) has the rest.
 
 - Pitchy has been measured with synthetic strings and one public guitar recording. It has not been compared with a real pedal or with any other plug-in.
 - Wide bends of low chords in **Live** are the hardest case, and the least clean.
+- In **Live**, the bent note jumps by up to 32 ms when the pedal leaves rest or comes back to it.
 - Very soft picks in fast lines are sometimes missed. Their attack comes out softer.
 - If **Sample Accurate Automation** is off, very quick movements in a drawn line are not followed exactly.
 - 1989 is up to 24 cents flat on low notes three octaves down, where little of the note itself is left to hear.

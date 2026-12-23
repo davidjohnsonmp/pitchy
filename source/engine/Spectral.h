@@ -44,10 +44,12 @@ public:
 
 private:
     void advance (const History&, const Attacks&, int64_t now, int64_t need, const float* speed, int known) noexcept;
-    void startNote (const History&, int64_t now, int64_t pick, double at, float speed) noexcept;
+    void startNote (const History&, const Attacks&, int64_t now, int64_t pick, double at, float speed) noexcept;
     void playFrom (const History&, int64_t now, int64_t from, double at, int length) noexcept;
     void copyNote (const History&, int64_t now) noexcept;
     bool playOn (int64_t now, int64_t need, int64_t pick, const float* speed, int known) noexcept;
+    double dueAt (int64_t pick, int64_t now, const float* speed, int known) const noexcept;
+    void endEarly() noexcept;
     double clockAt (int64_t place, int64_t now, const float* speed, int known) const noexcept;
     void addFrame (const History&, int64_t centre, int64_t end, float speed) noexcept;
     void view (const History&, const Lens&, int64_t centre, int64_t end, Spectrum&) noexcept;
@@ -59,6 +61,8 @@ private:
     int backFor (const Lens&, float speed) const noexcept;
     double holdFor (float speed) const noexcept;
     int liveTail() const noexcept { return (int) (0.002 * rate); }
+    int scaled (int samples) const noexcept { return (int) (samples * rate / 48000.0 + 0.5); }   // at 48 kHz, the number itself
+    int softness() const noexcept { return scaled (studio ? 96 : 40); }
     void lookAgain (int64_t now) noexcept;
     void sweep (int64_t howMany) noexcept;
     int64_t noteStart() const noexcept { return opening == Attacks::none ? opening : opening + pickNoise; }

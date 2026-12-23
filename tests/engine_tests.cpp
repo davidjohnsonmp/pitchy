@@ -607,6 +607,67 @@ int main()
             check (worst < -50.0, std::string (nameOf (timing)) + ", a chord just picked, " + text (semitones, 0) + " semitones: artefacts " + text (-worst) + " dB down");
         }
 
+    // Notes that ring until the next pick, as when one string is picked again and again. The bent sound has to go on until
+    // the new pick is heard, however far the bend has carried it. The measure above leaves out every piece with a pick in it.
+    for (const auto timing : timings)
+    {
+        int holes = 0, played = 0;
+        double longest = 0.0;
+        for (const auto sound : { Sound::classic, Sound::chords })
+            for (const int s : { 0, 1, 2, 4, 7 })
+                for (const double gap : { 0.08, 0.1, 0.18, 0.26 })
+                {
+                    Audio in ((size_t) (rate * 1.7));
+                    const double notes[] = { 196.0, 220.0, 246.9, 261.6, 293.7 };
+                    int k = 0;
+                    for (double t = 0.2; t < 1.45; t += gap, ++k)
+                        pluck (in, rate, notes[k % 5], t, 0.2, gap, 5u + (unsigned) k);
+                    played += k - 1;
+                    const auto out = run (in, rate, [&] (double) { return with (s, sound, timing, 1.0f); });
+                    Engine e;
+                    e.prepare (rate, 1);
+                    std::vector<double> sum (out.size() + 1, 0.0);
+                    for (size_t i = 0; i < out.size(); ++i)
+                        sum[i + 1] = sum[i] + (double) out[i] * out[i];
+                    // 12 samples or more in a row that are 60 dB under the 20 ms around them
+                    const auto around = (size_t) (rate * 0.01);
+                    int quiet = 0;
+                    for (size_t i = (size_t) (rate * 0.3) + (size_t) e.latency (timing); i < (size_t) (rate * 1.4) + (size_t) e.latency (timing); ++i)
+                    {
+                        if (std::abs (out[i]) < 0.001 * std::sqrt ((sum[i + around] - sum[i - around]) / (2.0 * (double) around)))
+                        {
+                            ++quiet;
+                            continue;
+                        }
+                        holes += quiet >= 12 ? 1 : 0;
+                        longest = std::max (longest, quiet * 1000.0 / rate);
+                        quiet = 0;
+                    }
+                }
+        check (holes == 0, std::string (nameOf (timing)) + ", notes that ring until the next pick: " + std::to_string (holes) + " silences in " + std::to_string (played) + " notes, longest " + text (longest, 2) + " ms");
+    }
+
+    // The pedal is stamped just after a pick, when Live has taken up the note expecting no bend, or a bend down.
+    for (const auto sound : { Sound::classic, Sound::chords })
+    {
+        double latest = 0.0;
+        for (const double after : { 0.002, 0.005, 0.01 })
+        {
+            Audio in ((size_t) (rate * 0.6));
+            pluck (in, rate, 440.0, 0.2, 0.2);
+            const auto out = run (in, rate, [&] (double t) { return with (10, sound, Timing::live, t < 0.2 + after ? 0.0f : 1.0f); }, 16);
+            Audio bent = out;   // Harmony plays your own note as well
+            for (size_t i = 0; i < bent.size(); ++i)
+                bent[i] -= 0.70710678f * in[i];
+            double at = 1.0;
+            for (double t = 0.2 + after; t < 0.3 && at >= 1.0; t += 0.0005)
+                if (std::abs (1200.0 * std::log2 (peakNear (bent, rate, 880.0, t, t + 0.015) / 880.0)) < 60.0)
+                    at = t - 0.2 - after;
+            latest = std::max (latest, at);
+        }
+        check (latest < 0.005, std::string (nameOf (sound)) + " Live, the pedal stamped just after a pick: an octave up is there within " + text (latest * 1000.0, 1) + " ms");
+    }
+
     // Strings stopped dead have to stop. Nothing may ring on because the engine still has it in view, or, in Live,
     // because it is still on its way.
     for (const auto sound : { Sound::classic, Sound::chords })

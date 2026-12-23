@@ -216,7 +216,7 @@ void Engine::play (Voice& v, int64_t now, float* out) noexcept
         for (int c = 0; c < channels; ++c)
         {
             const float g = v.own * v.own * (3.0f - 2.0f * v.own);
-            out[c] += g * (history.channel[c][at] - out[c]);
+            out[c] = g >= 1.0f ? history.channel[c][at] : out[c] + g * (history.channel[c][at] - out[c]);
         }
 }
 

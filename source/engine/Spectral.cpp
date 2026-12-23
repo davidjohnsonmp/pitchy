@@ -156,7 +156,7 @@ void Spectral::settle (int64_t upTo) noexcept
 // Takes up the recording at `from`, to be heard at `at`, and plays at least this much of it.
 void Spectral::playFrom (const History& h, int64_t now, int64_t from, double at, int length) noexcept
 {
-    const int soft = studio ? 96 : 40;
+    const int soft = softness();
     const int64_t place = std::max ((int64_t) std::llround (at), settled + soft);
     // Fade out whatever the last note still had to say.
     for (int64_t s = place - soft; s < written; ++s)
@@ -177,14 +177,56 @@ void Spectral::playFrom (const History& h, int64_t now, int64_t from, double at,
     copyNote (h, now);
 }
 
-void Spectral::startNote (const History& h, int64_t now, int64_t pick, double at, float speed) noexcept
+void Spectral::startNote (const History& h, const Attacks& attacks, int64_t now, int64_t pick, double at, float speed) noexcept
 {
-    const int length = std::max (48, (int) holdFor (speed));
+    // If the recording is still playing, it goes on until the new note is there, but never into the new pick.
+    if (copying)
+    {
+        const int64_t until = std::min (std::max ((int64_t) std::llround (at), settled + softness()), pick - hearing);
+        if (until > copyEnd)
+        {
+            copyEnd = until;
+            open = true;
+            copyNote (h, now);
+        }
+    }
+    int length = std::max (scaled (48), (int) holdFor (speed));
+    // The detector takes whatever comes within 15 ms for the same attack.
+    heard = pick + std::min (length, (int) (0.015 * rate));
+    if (studio)
+        if (const int64_t following = attacks.next (heard); following != Attacks::none)
+            length = std::clamp ((int) ((double) (following - pick) * std::min (1.0f, speed)) - scaled (160), scaled (48), length);
     // Bending up, Live runs out of recording. It has waited just long enough for this much.
     open = studio || speed <= 1.0f;
     opening = pick;
-    heard = pick + length;
     playFrom (h, now, pick, at, length);
+}
+
+// Live, and the pedal went up while the start of a note was still coming in: there won't be enough of it.
+// Fade out what there is, and let the frames take over.
+void Spectral::endEarly() noexcept
+{
+    copyEnd = std::max (copied - liveTail(), std::max (noteAt, settled));
+    tail = (int) (copied - copyEnd);
+    for (int64_t s = copyEnd; s < copied; ++s)
+    {
+        const float g = 0.5f + 0.5f * std::cos (pi * (float) (s - copyEnd) / (float) std::max (1, tail));
+        for (int c = 0; c < channels; ++c)
+            sum[c].set (s, sum[c][s] * g);
+        weight.set (s, weight[s] * g);
+    }
+    open = false;
+    finished = std::min (finished, copyEnd);
+}
+
+// Where a pick has to be put to be heard on time. Bending up plays it faster than it arrives, so Live starts
+// it late enough not to run dry.
+double Spectral::dueAt (int64_t pick, int64_t now, const float* speed, int known) const noexcept
+{
+    if (studio)
+        return position + covered ((double) pick + target + hang - (double) now, speed, known);
+    const double wait = hang + Sinc::reach (speed[0]) + liveTail() + std::max (0.0, holdFor (speed[0]) * (1.0 - 1.0 / speed[0]));
+    return position + std::max (((double) pick + wait - (double) now) * speed[0], Sinc::reach (speed[0]) + 1.0);
 }
 
 void Spectral::follow (const History& h, const Attacks& attacks, int64_t now, bool blending) noexcept
@@ -196,7 +238,7 @@ void Spectral::follow (const History& h, const Attacks& attacks, int64_t now, bo
         // Your own note is about to fade into this one. Hang back by up to 2.3 ms more, to where the strings stand as they do now. That fits a note from
         // about G3 up. Lower ones would need so much more that a pick could be heard twice.
         const int thin = h.thin, count = (int) (0.010 * rate) / thin, most = (int) (0.0023 * rate) / thin;
-        const int64_t newest = h.newestCoarse (now), least = std::llround ((double) (now - from) + std::max (std::ceil (at), (double) (settled + 40)) - position) / thin;
+        const int64_t newest = h.newestCoarse (now), least = std::llround ((double) (now - from) + std::max (std::ceil (at), (double) (settled + softness())) - position) / thin;
         const float* here = h.coarse.from (newest - count + 1);
         float best = -2.0f;
         int back = 0;
@@ -220,7 +262,7 @@ void Spectral::follow (const History& h, const Attacks& attacks, int64_t now, bo
         // What is playing now has to last until the other has faded in.
         if (following())
         {
-            copyEnd = std::max (copyEnd, std::max ((int64_t) std::llround (at), settled + 40));
+            copyEnd = std::max (copyEnd, std::max ((int64_t) std::llround (at), settled + softness()));
             copyNote (h, now);
         }
     }
@@ -246,14 +288,14 @@ bool Spectral::playOn (int64_t now, int64_t need, int64_t pick, const float* spe
     if (! studio)
     {
         const double late = (double) (now - hearing) - position - hang, least = Sinc::reach (speed[0]) + liveTail();
-        if (late > least + most || (speed[0] > 1.0f && late < least + 4.0) || ! small (speed[0]))
+        if (late > least + most || (speed[0] > 1.0f && late < least + scaled (4)) || ! small (speed[0]))
             return false;
         copyEnd = std::max (copyEnd, need);
         return true;
     }
     // A tenth of a second is what the start of a note needs. After that the frames are as clean, and on time.
-    const int64_t further = std::max (copyEnd + 64, need), moment = further + hearing;
-    if (further - noteAt > (int64_t) (0.130 * rate) || std::abs ((double) moment - clockAt (further, now, speed, known)) > most || (pick != Attacks::none && moment + (int) (0.0072 * rate) + 48 > pick))
+    const int64_t further = std::max (copyEnd + scaled (64), need), moment = further + hearing;
+    if (further - noteAt > (int64_t) (0.130 * rate) || std::abs ((double) moment - clockAt (further, now, speed, known)) > most || (pick != Attacks::none && moment + (int) (0.0072 * rate) + scaled (48) > pick))
         return false;
     for (int i = 0, end = std::min (known, (int) stepsToCover ((double) further - position, speed, known) + (int) (0.035 * rate)); i < end; i += 64)
         if (! small (speed[i]))
@@ -265,7 +307,7 @@ bool Spectral::playOn (int64_t now, int64_t need, int64_t pick, const float* spe
 // The recording as it is, as far as it has been played and is wanted.
 void Spectral::copyNote (const History& h, int64_t now) noexcept
 {
-    const int rise = studio ? 96 : 40;
+    const int rise = softness();
     const int64_t available = noteAt + (now - note) + 1, end = std::min (available, open ? copyEnd : copyEnd + tail);
     for (; copied < end; ++copied)
     {
@@ -314,10 +356,10 @@ void Spectral::advance (const History& h, const Attacks& attacks, int64_t now, i
             if (pick != Attacks::none)
             {
                 // Bending down, the next pick is due before the recording gets there.
-                const double due = position + covered ((double) pick + target + hang - (double) now, speed, known);
-                if (due < (double) copyEnd + 64 + 96)
+                const double due = dueAt (pick, now, speed, known);
+                if (due < (double) copyEnd + scaled (160))
                 {
-                    startNote (h, now, pick, due, speed[std::clamp ((int) stepsToCover (due - position, speed, known), 0, std::max (0, known - 1))]);
+                    startNote (h, attacks, now, pick, due, speed[std::clamp ((int) stepsToCover (due - position, speed, known), 0, std::max (0, known - 1))]);
                     return;
                 }
             }
@@ -328,8 +370,8 @@ void Spectral::advance (const History& h, const Attacks& attacks, int64_t now, i
                 // The longer it has been playing, the longer it may take to fade, but not into the next pick,
                 // and in Live not past what has been played.
                 const int64_t slowest = studio ? std::min<int64_t> ((copyEnd - noteAt) / 3, (int64_t) (0.030 * rate)) : liveTail();
-                const int64_t room = studio ? (pick == Attacks::none ? slowest : pick - 48 - (copyEnd + hearing)) : noteAt + (now - note) + 1 - copyEnd;
-                tail = (int) std::max<int64_t> (24, std::min (slowest, room));
+                const int64_t room = studio ? (pick == Attacks::none ? slowest : pick - scaled (48) - (copyEnd + hearing)) : noteAt + (now - note) + 1 - copyEnd;
+                tail = (int) std::max<int64_t> (scaled (24), std::min (slowest, room));
             }
         }
         copyNote (h, now);
@@ -366,11 +408,13 @@ void Spectral::advance (const History& h, const Attacks& attacks, int64_t now, i
 
     int64_t end = INT64_MAX / 4;
     const int64_t pick = attacks.next (note == Attacks::none ? centre - longest : heard);
-    if (pick != Attacks::none && studio)
+    double due = 0.0;
+    if (pick != Attacks::none && (studio || pick <= now))
     {
-        if (pick <= centre)
+        due = dueAt (pick, now, speed, known);
+        if (studio && pick <= centre)
         {
-            startNote (h, now, pick, position + covered ((double) pick + target + hang - (double) now, speed, known), thenSpeed);
+            startNote (h, attacks, now, pick, due, thenSpeed);
             return;
         }
         end = pick;
@@ -381,11 +425,17 @@ void Spectral::advance (const History& h, const Attacks& attacks, int64_t now, i
         // Make that up little by little.
         const double left = std::max (0.0, 1.0 - (double) (nextCentre - copyEnd) / (0.25 * rate * (double) thenSpeed));
         centre = std::min (centre + (int64_t) std::llround (lead * left), now - lookAhead());
-        if (pick != Attacks::none)
-            centre = std::min (centre, std::max (pick - 128, copyEnd + note - noteAt));
     }
     else if (studio && note != Attacks::none)
         centre = std::max (centre, std::min (copyEnd + note - noteAt, now - lookAhead()));   // wait for the clock to catch up, instead of going back
+    if (end == pick)
+    {
+        // A frame ends where the next pick begins, and bending up, that comes sooner than the pick may be heard. So look at a
+        // moment that is as far from the pick as this frame has to reach, or there would be silence in between.
+        const double reach = std::min (due - (double) nextCentre, 2.0 * hopFor (lens(), thenSpeed));
+        if (reach > 0.0)
+            centre = std::min (centre, std::max (pick - (int64_t) (0.002 * rate) - (int64_t) std::ceil (reach), note == Attacks::none ? centre - longest : std::min (centre, copyEnd + note - noteAt)));
+    }
     if (studio)
     {
         const int64_t mine = attacks.last (centre);
@@ -569,12 +619,16 @@ void Spectral::process (const History& h, const Attacks& attacks, int64_t first,
         focus.listen (h, attacks, lenses, now);
         if (! studio && (i & 7) == 0)
         {
+            // What was playing goes on until the pick is due.
             const int64_t pick = attacks.next (note == Attacks::none ? now - longest : heard);
             if (pick != Attacks::none && pick <= now)
+                if (const double due = dueAt (pick, now, &speeds[i], 1); due < (double) settled + softness() + 8.0 * speed + 2.0)
+                    startNote (h, attacks, now, pick, due, speed);
+            if (copying && speed > 1.0f && copied < copyEnd)
             {
-                // Bending up plays the pick faster than it arrives, so start it late enough not to run dry.
-                const double wait = hang + Sinc::reach (speed) + liveTail() + std::max (0.0, holdFor (speed) * (1.0 - 1.0 / speed));
-                startNote (h, now, pick, position + std::max (((double) pick + wait - (double) now) * speed, Sinc::reach (speed) + 1.0), speed);
+                copyNote (h, now);
+                if (copied < copyEnd && (double) (copied - Sinc::reach (speed) - liveTail() / 2) < position)
+                    endEarly();
             }
         }
         const int64_t need = (int64_t) std::floor (position) + Sinc::reach (speed) + 2;

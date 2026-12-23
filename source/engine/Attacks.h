@@ -113,13 +113,16 @@ private:
     {
         float gain, a1, a2;
     };
+    // At the low rates that a host may test with, the highest bands move down to where there is still sound.
     HighPass highPass (double hz) const
     {
+        hz = std::min (hz, 0.4 * rate);
         const double w = 2.0 * 3.14159265358979 * hz / rate, alpha = std::sin (w) / (2.0 * 0.7071), c = std::cos (w), a0 = 1.0 + alpha;
         return { (float) ((1.0 + c) * 0.5 / a0), (float) (-2.0 * c / a0), (float) ((1.0 - alpha) / a0) };
     }
     BandPass bandPass (double hz) const
     {
+        hz = std::min (hz, 0.4 * rate);
         const double w = 2.0 * 3.14159265358979 * hz / rate, alpha = std::sin (w) / (2.0 * 1.4), a0 = 1.0 + alpha;
         return { (float) (alpha / a0), (float) (-2.0 * std::cos (w) / a0), (float) ((1.0 - alpha) / a0) };
     }

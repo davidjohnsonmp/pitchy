@@ -121,7 +121,7 @@ void Vintage::steer (const History& h, int64_t now, float speed) noexcept
 // with few steps whose range follows how hard you play.
 void Vintage::read (const History& h, int64_t now, double at, float* out) noexcept
 {
-    const double tick = rate / oldClock, limit = (double) now - Sinc::reach (1.6f);
+    const double tick = rate / oldClock, limit = (double) now - Sinc::reach (2.0f);
     const double u = at / tick, base = std::floor (u);
     const float part = (float) (u - base);
     float a[2], b[2];

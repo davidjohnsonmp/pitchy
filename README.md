@@ -55,8 +55,8 @@ The code is written from scratch. No DigiTech software, schematic or artwork is 
 
 Good to know:
 
-- With Logic's sample-accurate automation off, Pitchy hears where the pedal is once per buffer. Studio works straight lines out from that, as long as their corners are 60 ms apart or more. Corners 40 ms apart can be more than half a semitone off on an octave bend, and a sudden jump up to half a buffer late or early: 11 ms at 1024 samples.
-- When it hears a pick, it plays the pick from your recording in one piece. It misses some, mostly soft ones in fast lines, and their attack comes out softer.
+- With Logic's sample-accurate automation off, Pitchy hears where the pedal is once per buffer. With buffers of up to 1024 samples, Studio works straight lines out from that, as long as their corners are 60 ms apart or more. Corners 40 ms apart, or a buffer of 2048, can put it more than half a semitone off on an octave bend. A sudden jump can be up to half a buffer late or early: 11 ms at 1024 samples.
+- When it hears a pick, it plays the pick from your recording in one piece. It misses some, mostly ones with little click in fast lines, and their attack comes out softer.
 - Studio works on sound from before and after each moment, which is why it can't be played through.
 - There is no MIDI input. Logic can link a MIDI pedal to the **Pedal** parameter itself.
 
