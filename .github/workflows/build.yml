@@ -137,7 +137,9 @@ jobs:
         run: |
           notes="Built from ${GITHUB_SHA}. Tests: ${TESTS}. Package install: ${INSTALL}. auval: ${AUVAL}. Automation: ${AUTOMATION}. pluginval: ${PLUGINVAL}."
           if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
-            gh release create "${GITHUB_REF_NAME}" dist/*.pkg --title "Pitchy ${GITHUB_REF_NAME}" --notes "${notes}"
+            # What a user has to know comes first, then what the checks said about this very installer.
+            { cat "docs/RELEASE-NOTES-${GITHUB_REF_NAME#v}.md" 2>/dev/null || true; echo; echo "${notes}"; } > release-notes.md
+            gh release create "${GITHUB_REF_NAME}" dist/*.pkg --title "Pitchy ${GITHUB_REF_NAME}" --notes-file release-notes.md
           else
             gh release delete latest --yes --cleanup-tag || true
             gh release create latest dist/*.pkg --prerelease --target "${GITHUB_SHA}" \

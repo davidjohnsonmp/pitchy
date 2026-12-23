@@ -175,7 +175,12 @@ Choices::Choices (juce::AudioProcessorValueTreeState& state, const char* id, juc
         auto* row = rows.add (new Row (*this, name));
         const int index = first + rows.size() - 1;
         row->setToggleable (true);      // so that VoiceOver says which one is chosen
-        row->onClick = [this, index] { attachment.setValueAsCompleteGesture ((float) index); };
+        // VoiceOver switches a button that is on off again, so put the marks right whatever happened.
+        row->onClick = [this, index]
+        {
+            attachment.setValueAsCompleteGesture ((float) index);
+            show (index);
+        };
         addAndMakeVisible (row);
     }
     attachment.sendInitialUpdate();
@@ -223,7 +228,14 @@ constexpr float lineLeft = 18.0f, lineTop = 112.0f, lineFoot = 44.0f, labelWidth
 }
 
 Pedal::Pedal (juce::AudioProcessorValueTreeState& s)
-    : pedalAttachment (*s.getParameter (ids::pedal), [this] (float v) { pedal = v; repaint(); }),
+    : pedalAttachment (*s.getParameter (ids::pedal), [this] (float v)
+      {
+          pedal = v;
+          repaint();
+          if (hasKeyboardFocus (false))
+              if (auto* handler = getAccessibilityHandler())
+                  handler->notifyAccessibilityEvent (juce::AccessibilityEvent::valueChanged);
+      }),
       settingAttachment (*s.getParameter (ids::setting), [this] (float v)
       {
           const bool wasLevel = isLevel();
@@ -424,6 +436,7 @@ void Pedal::startTyping()
     entry->setFont (font (34.0f));
     entry->setJustification (juce::Justification::centredLeft);
     entry->setIndents (8, 0);
+    entry->setTitle (isLevel() ? "Level" : "Semitones");
     entry->setInputRestrictions (7, "+-0123456789.,%");
     const auto words = describePedal (index, pedal);
     entry->setText (isLevel() ? words : words.upToFirstOccurrenceOf (" ", false, false), false);
@@ -481,9 +494,8 @@ Panel::Panel (Processor& p)
       {
           const bool isStudio = v > 0.5f;
           if (studio.getToggleState() != isStudio)
-              noteTicks = 240;
-          live.setToggleState (! isStudio, juce::dontSendNotification);
-          studio.setToggleState (isStudio, juce::dontSendNotification);
+              noteTicks = 800;     // 20 seconds
+          markTiming (isStudio);
       }),
       tips (this, 600)
 {
@@ -493,6 +505,7 @@ Panel::Panel (Processor& p)
     for (auto* c : { &bend, &harmony, &detune, &sound })
         addAndMakeVisible (*c);
     addAndMakeVisible (pedal);
+    pedal.setExplicitFocusOrder (1);    // the first stop for the Tab key
     for (auto* b : { &live, &studio, &bypass })
     {
         b->setWantsKeyboardFocus (true);
@@ -504,17 +517,27 @@ Panel::Panel (Processor& p)
                             "Always listens long enough for a full chord. Fast lines smear a little.",
                             "After descriptions of the first pedals: darker and rougher, wobbly on chords." });
     live.setTooltip ("For playing through. A bent note follows about 7 ms behind on high notes, 32 ms on low strings and chords. Drawn bends land late.");
-    studio.setTooltip ("For recorded tracks. The cleaner of the two, and drawn bends land where you drew them. Too slow to play through.");
+    studio.setTooltip ("For recorded tracks. The cleaner of the two, and drawn bends land where you drew them, once Logic is set up for it: see the manual. Too slow to play through.");
     bypass.setTooltip ("Switches the pedal off. You can automate this, like stepping on the switch.");
 
     live.setConnectedEdges (juce::Button::ConnectedOnRight);
     studio.setConnectedEdges (juce::Button::ConnectedOnLeft);
-    live.onClick = [this] { timing.setValueAsCompleteGesture (0.0f); };
-    studio.onClick = [this] { timing.setValueAsCompleteGesture (1.0f); };
+    live.onClick = [this]
+    {
+        timing.setValueAsCompleteGesture (0.0f);
+        markTiming (false);
+    };
+    studio.onClick = [this]
+    {
+        timing.setValueAsCompleteGesture (1.0f);
+        markTiming (true);
+    };
     bypass.setClickingTogglesState (true);
     bypassAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (p.parameters(), ids::bypass, bypass);
     timing.sendInitialUpdate();
     noteTicks = 0;
+    if (processor.cameFromLive.exchange (false))
+        olderTicks = 1200;
 
     refresh();
     startTimerHz (40);
@@ -524,6 +547,12 @@ Panel::~Panel()
 {
     tips.setLookAndFeel (nullptr);
     setLookAndFeel (nullptr);
+}
+
+void Panel::markTiming (bool isStudio)
+{
+    live.setToggleState (! isStudio, juce::dontSendNotification);
+    studio.setToggleState (isStudio, juce::dontSendNotification);
 }
 
 void Panel::refresh()
@@ -536,17 +565,30 @@ void Panel::refresh()
     pedal.setBypassed (off);
     if (noteTicks > 0)
         --noteTicks;
+    if (olderTicks > 0)
+        --olderTicks;
     juce::String message;
-    if (off)
-        message = "Bypassed";
-    else if (noteTicks > 0)
+    bool matters = true;
+    if (noteTicks > 0)
         message = "Now stop and start playback once";
+    else if (off)
+        message = "Bypassed";
+    else if (olderTicks > 0 && studio.getToggleState())
+        message = "Now in Studio. To play live, press Live";
     else if (live.getToggleState() && automated)
-        message = "Drawn bends lag in Live. Use Studio";
+        message = "Drawn bends are late in Live. Use Studio";
     else if (pedal.position() <= 0.0f)
+    {
         message = "Drag the square to bend";
+        matters = false;
+    }
     else
+    {
         message = "Pedal " + juce::String (juce::roundToInt (pedal.position() * 100.0f)) + "%";
+        matters = false;
+    }
+    if (matters && message != pedal.note())
+        juce::AccessibilityHandler::postAnnouncement (message, juce::AccessibilityHandler::AnnouncementPriority::medium);
     pedal.setMessage (message);
 }
 
@@ -558,7 +600,7 @@ void Panel::paint (juce::Graphics& g)
     write (g, "PITCHY", { 28.0f, 20.0f, 300.0f, 34.0f }, wordmark, juce::Justification::centredLeft);
     const float used = juce::GlyphArrangement::getStringWidth (wordmark, "PITCHY");
     g.setColour (grey);
-    write (g, "by hiccup audio", { 28.0f + used + 12.0f, 21.5f, 200.0f, 34.0f }, font (17.0f), juce::Justification::centredLeft);
+    write (g, "by hiccup audio  " JucePlugin_VersionString, { 28.0f + used + 12.0f, 21.5f, 260.0f, 34.0f }, font (17.0f), juce::Justification::centredLeft);
 }
 
 void Panel::resized()
@@ -580,7 +622,7 @@ Editor::Editor (Processor& p) : AudioProcessorEditor (p), owner (p), panel (p)
 {
     addAndMakeVisible (panel);
     limits.setFixedAspectRatio ((double) Panel::width / Panel::height);
-    limits.setSizeLimits (Panel::width * 3 / 4, Panel::height * 3 / 4, Panel::width * 2, Panel::height * 2);
+    limits.setSizeLimits (Panel::width * 9 / 10, Panel::height * 9 / 10, Panel::width * 2, Panel::height * 2);
     setConstrainer (&limits);
     setResizable (true, true);
     const float scale = owner.windowScale.load();

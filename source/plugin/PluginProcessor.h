@@ -69,6 +69,7 @@ public:
     float positionOnRamp() const noexcept { return onRamp.load (std::memory_order_relaxed); }
 
     std::atomic<float> windowScale { 1.0f };
+    std::atomic<bool> cameFromLive { false };   // a project from 1.0 has just been moved to Studio, and nobody has been told
 
 private:
     juce::AudioProcessorValueTreeState::ParameterLayout createLayout();

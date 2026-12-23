@@ -249,10 +249,14 @@ void Processor::setStateInformation (const void* data, int size)
     if (xml == nullptr || ! xml->hasTagName (state.state.getType()))
         return;
     const auto tree = juce::ValueTree::fromXml (*xml);
-    windowScale = juce::jlimit (0.75f, 2.0f, (float) tree.getProperty ("windowScale", 1.0f));
+    windowScale = juce::jlimit (0.9f, 2.0f, (float) tree.getProperty ("windowScale", 1.0f));
     // Version 1.0 started out in Live, where a drawn bend can't be on time, and saved no version number.
     if (! tree.hasProperty ("version"))
-        tree.getChildWithProperty ("id", ids::timing).setProperty ("value", 1.0f, nullptr);
+    {
+        auto timing = tree.getChildWithProperty ("id", ids::timing);
+        cameFromLive = timing.isValid() && (float) timing.getProperty ("value") < 0.5f;
+        timing.setProperty ("value", 1.0f, nullptr);
+    }
     state.replaceState (tree);
 }
 

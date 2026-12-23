@@ -2,62 +2,81 @@
 
 For Pitchy 1.1.0 on a Mac with Logic Pro. Pitchy bends notes and whole chords up two octaves or down three, adds a harmony that moves with a pedal, and detunes.
 
+- **New to Pitchy:** read sections 1 and 2.
+- **You want to play through it now:** read sections 1 and 5.
+- **You have used Pitchy 1.0:** read section 6 before you install.
+
+A few words that this manual uses: a **semitone** is one fret, and a **cent** is a hundredth of a semitone. **Automation** is a line on a track that moves a control for you. Logic works on sound in small blocks, and the size of a block is called the **buffer**.
+
 ## 1. Install
 
 You need macOS 10.15 or later, and an administrator's password.
 
-This installer is not signed with a paid Apple Developer ID, so macOS cannot check who made it and stops it at first. Continue only if you downloaded it from the **Releases** page of this repository.
+This installer is not signed with a paid Apple Developer ID, so macOS cannot check who made it and stops it at first. Continue only if you downloaded it from the [Releases page](https://github.com/davidjohnsonmp/Pitchy/releases).
 
-1. Download the file ending in `.pkg` from the **Releases** page.
+1. On the Releases page, choose **Pitchy v1.1.0**, not the one called **latest build**. Under **Assets**, download `Pitchy-1.1.0-macOS.pkg`.
 2. Double-click it. When macOS says that it cannot check the file for malicious software, click **Done**, not **Move to Bin**.
-3. Within an hour, open the Apple menu, then **System Settings**, then **Privacy & Security**. Scroll down to **Security**.
+3. Within an hour, choose **Apple menu > System Settings > Privacy & Security** and scroll down to **Security**. On macOS 12 or earlier, choose **Apple menu > System Preferences > Security & Privacy > General**.
 4. Beside the name of the installer, click **Open Anyway** (some versions of macOS show **Open** first). Enter your login password.
-5. Follow the installer. It puts the plug-in in `/Library/Audio/Plug-Ins`.
+5. In the installer, click **Continue**, then **Agree** to the licence: Pitchy is free software. Leave both boxes ticked. Logic needs only the Audio Unit. Enter your password again when it asks.
 6. Quit Logic Pro and open it again.
 
 You will need steps 2 to 4 again for each new version. If the button is missing, double-click the installer again: it appears only for about an hour after macOS has stopped the file. On a Mac that a school or an employer manages, it may be switched off.
 
 ## 2. Your first bend
 
-1. Open a project with a guitar on an audio track, recorded without an amplifier or distortion.
-2. On that track, click an empty **Audio FX** slot and choose **Audio Units > Hiccup Audio > Pitchy**. Put it above any amplifier.
-3. In Pitchy, click **1 octave up** under **Bend**.
-4. Press play and drag the black square up the box. The note rises with it. Double-click the number to type a value, and Option-click the box to go back to rest.
+1. Open a project with a guitar on an audio track, recorded with the guitar plugged straight into your audio interface. This is called a DI recording. Amplifier plug-ins on the track are fine.
+2. On that track, click an empty **Audio FX** slot and choose **Audio Units > Hiccup Audio > Pitchy**. If Logic offers **Mono** and **Stereo**, choose the one that matches your track. If Pitchy lands below an amplifier, drag it above.
+3. In Pitchy, click **1 octave up** under **Bend**. A black row is the one that is chosen.
+4. Press play and drag the black square up the box. The note rises with it.
+
+You can also double-click the number, type a value such as 7 and press **Return**. **Esc** cancels. Option-click the box to go back to rest. Drag the bottom right corner to make the window larger.
 
 The height in the box is the pitch. For a bend upwards, the pedal rests at the bottom. For a bend downwards, it rests at the top.
 
 ## 3. Draw a bend
 
 1. Press **A** to show automation.
-2. On the track, choose **Pitchy > Pedal**.
-3. Draw a line. The bottom of the lane is the pedal at rest, and the top is the pedal all the way down, whichever way it bends. Each point shows the bend that you will hear, such as `+7.0 semitones`.
+2. A small menu appears at the left of the track. It usually says **Volume**. Click it and choose **Pitchy > Pedal**.
+3. Click the line where the bend starts, to make a point. Click again where it ends. Drag the second point up. Each point shows the bend that you will hear, such as `+7.0 semitones`.
 
-To play the line by hand instead, set the track to **Touch** or **Latch**, press play and drag the square.
+The bottom of the lane is the pedal at rest, and the top is the pedal fully pressed. **This is also true for bends down:** to bend down, draw the line up. In Pitchy's window, the square then moves down.
 
-So that a bend lands where you drew it, keep Pitchy on **Studio** and set two things in **Logic Pro > Settings > Audio > General**:
+**To play the line by hand instead,** click **Read** at the left of the track and choose **Touch**. Press play and drag the square. When you let go, the pedal returns to the line that was there before. **Latch** keeps it where you left it. When you have finished, choose **Read** again.
+
+**So that a bend lands where you drew it,** keep Pitchy on **Studio** and set two things in **Logic Pro > Settings > Audio > General**:
 
 - **Compensation: All**
 - **Sample Accurate Automation: Volume, Pan, Sends, Plug-in Parameters**
+
+If you cannot see them, turn on **Logic Pro > Settings > Advanced > Enable Complete Features**.
 
 ## 4. The controls
 
 | Control | What it does |
 | --- | --- |
 | **Bend** | Your note slides to the interval that you chose. |
-| **Harmony** | Your note stays, and a second one joins it and slides between two intervals. |
-| **Detune** | Mixes in a copy that is slightly flat: 4 cents for **Shallow**, 30 for **Deep**. |
+| **Harmony** | Your note stays, and a second one joins it. You hear the second note even with the pedal at rest. In **5th to 6th up**, for example, it is a 5th above yours at rest and a 6th above with the pedal fully pressed. |
+| **Detune** | Mixes in a copy that is slightly flat: 4 cents for **Shallow**, 30 for **Deep**. The pedal sets how much of it you hear. |
 | **Sound** | **Classic** adapts to what you play. **Chords** always listens long enough for a full chord, which softens fast lines. **1989** is darker and rougher, and colours your own note too. |
-| **Studio** | For recorded tracks. It works 0.1 seconds behind, which Logic makes up for. |
+| **Studio** | For recorded tracks. It works 0.1 seconds late, which Logic makes up for. |
 | **Live** | For playing through. See section 5. |
-| **Bypass** | Switches the pedal off. It can be automated. |
+| **Bypass** | Switches the pedal off. |
 
-With the keyboard: Tab moves between controls. On the pedal, the arrow keys move it by a semitone, or by a tenth of one with Shift.
+Logic can automate **Pedal**, **Setting** (the bend, harmony or detune that is chosen), **Sound** and **Bypass**.
 
-After you change between **Live** and **Studio**, stop playback and start it again once. Logic takes in the new delay only when playback starts.
+After you change between **Live** and **Studio**, start playback once and stop it. Logic takes in the new delay only when playback starts.
+
+**With the keyboard,** press Tab to move. In a list, the up and down arrows choose. On a button, press **Return**. On the pedal, the arrow keys move by a semitone, or by a tenth of one with Shift, and **Return** lets you type a number.
 
 ## 5. Playing through it
 
-Press **Live**. With the pedal at rest, Classic and Chords pass your own note on with no added delay. A bent note follows a little later, because a low sound takes longer to recognise:
+1. In Pitchy, press **Live**.
+2. Start playback once and stop it.
+3. On the track, click **I** (input monitoring), so that you hear your guitar through Logic.
+4. In **Logic Pro > Settings > Audio > Devices**, choose a small **I/O Buffer Size**, such as 64 or 128. If you hear clicks, choose a larger one.
+
+With the pedal at rest, Classic and Chords pass your own note on with no added delay. A bent note follows a little later, because a low sound takes longer to recognise:
 
 | What you play | How far behind |
 | --- | --- |
@@ -67,23 +86,38 @@ Press **Live**. With the pedal at rest, Classic and Chords pass your own note on
 
 Your interface and Logic's buffer add their own delay to this. Move the pedal by hand in Live. Drawn bends land late there, by up to a buffer.
 
-## 6. What to expect
+## 6. If you used Pitchy 1.0
+
+Version 1.1 replaces it in every project.
+
+- **Old projects open in Studio.** If you play through Pitchy, press **Live**, then start playback once and stop it.
+- **Classic and Chords work in a new way,** so an old project will not come out exactly the same. If you need a finished track to stay as it is, export it as audio before you install 1.1.
+- **In Live, low strings and chords follow later than in 1.0:** about 32 ms, where it was 5 to 18.
+
+The [changelog](../CHANGELOG.md) has the rest.
+
+## 7. What to expect
 
 - Pitchy has been measured with synthetic strings and one public guitar recording. It has not been compared with a real pedal or with any other plug-in.
 - Wide bends of low chords in **Live** are the hardest case, and the least clean.
 - Very soft picks in fast lines are sometimes missed. Their attack comes out softer.
-- If Logic gives the pedal's place only once per buffer, lines with corners closer than 60 ms are not followed exactly.
+- If **Sample Accurate Automation** is off, very quick movements in a drawn line are not followed exactly.
 - 1989 is up to 24 cents flat on low notes three octaves down, where little of the note itself is left to hear.
 
-## 7. If something goes wrong
+## 8. If something goes wrong
 
 | What you see | What to do |
 | --- | --- |
 | Pitchy is not in Logic's list | Quit Logic and open it again. Then look in **Logic Pro > Settings > Plug-in Manager**, under Hiccup Audio. |
-| Everything is late while you play | Press **Live**, then stop playback and start it again. |
-| Drawn bends come late | Press **Studio**, then stop playback and start it again. |
+| Everything is late while you play | Press **Live**, then start playback once and stop it. |
+| Drawn bends come late | Press **Studio**, then start playback once and stop it. If you are already in **Studio**, check the two settings in section 3. |
+| The square does not stay where you put it | The track has a drawn line, which moves it. Choose **Touch** instead of **Read**, or delete the line. |
 | You hear no bend | Check that **Bypass** is off, and that the number in the box is not 0.0. |
 
-## 8. Remove it
+## 9. Remove it
 
-Delete `Pitchy.component` from `/Library/Audio/Plug-Ins/Components` and `Pitchy.vst3` from `/Library/Audio/Plug-Ins/VST3`, then restart Logic.
+1. Quit Logic.
+2. In Finder, choose **Go > Go to Folder**, type `/Library/Audio/Plug-Ins/Components` and press Return. Move `Pitchy.component` to the Bin. macOS asks for your password.
+3. Do the same with `Pitchy.vst3` in `/Library/Audio/Plug-Ins/VST3`.
+
+Projects that used Pitchy will open without it. Their drawn lines stay in the project.

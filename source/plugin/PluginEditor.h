@@ -126,6 +126,7 @@ public:
 
 private:
     void timerCallback() override { refresh(); }
+    void markTiming (bool isStudio);
 
     Processor& processor;
     juce::SharedResourcePointer<Faces> faces;
@@ -135,7 +136,7 @@ private:
     juce::TextButton live { "Live" }, studio { "Studio" }, bypass { "Bypass" };
     juce::ParameterAttachment timing;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> bypassAttachment;
-    int noteTicks = 0;
+    int noteTicks = 0, olderTicks = 0;
     juce::TooltipWindow tips;
 };
 

@@ -195,6 +195,7 @@ int main (int argc, char** argv)
         };
         open (R"(<Pitchy windowScale="1.0"><PARAM id="pedal" value="0.25"/><PARAM id="timing" value="0.0"/></Pitchy>)");
         check (is (p, ids::timing, 1.0f) && is (p, ids::pedal, 0.25f), "a project from 1.0 opens in Studio");
+        check (p.cameFromLive.load(), "and the window will say so");
         set (p, ids::timing, 0.0f);
         p.getStateInformation (saved);
         Processor q;
@@ -315,6 +316,16 @@ int main (int argc, char** argv)
         }
         check (is (p, ids::pedal, 7.0f / 12.0f) && pedal.typing() == nullptr, "typing 7 bends a 5th");
 
+        // What VoiceOver does to press a button is to switch it over, even one that is on already.
+        const auto pressAgain = [&] (const char* name)
+        {
+            auto* b = button (*editor, name);
+            b->setToggleState (! b->getToggleState(), juce::sendNotificationSync);
+            return b->getToggleState();
+        };
+        check (pressAgain ("1 octave up") && is (p, ids::setting, 1.0f), "pressing the chosen setting again leaves it chosen");
+        check (pressAgain ("Studio") && ! button (*editor, "Live")->getToggleState() && is (p, ids::timing, 1.0f), "and so with Studio");
+
         // Playing a drawn bend.
         Running running;
         p.setPlayHead (&running);
@@ -329,7 +340,7 @@ int main (int argc, char** argv)
         moveTo (0.2f);
         check (pedal.note() == "Pedal 20%", "Studio has nothing to say about a drawn bend");
         button (*editor, "Live")->onClick();
-        for (int i = 0; i < 250; ++i)
+        for (int i = 0; i < 810; ++i)
             panel.refresh();
         moveTo (0.3f);
         check (pedal.note().contains ("Studio"), "Live points to Studio for a drawn bend");

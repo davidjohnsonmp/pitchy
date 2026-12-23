@@ -4,6 +4,14 @@ A pitch pedal for guitar, as an Audio Unit for Logic Pro. It bends notes and who
 
 ![The window](docs/screenshot.png)
 
+**New here?** Read the [manual](docs/MANUAL.md). It takes you from the download to your first bend.
+
+## Install
+
+Download the `.pkg` from the [Releases page](https://github.com/davidjohnsonmp/Pitchy/releases). It isn't signed with a paid Apple Developer ID, so macOS stops it each time you download a new version. The [manual](docs/MANUAL.md) shows how to open it, and how to make a first bend.
+
+The [changelog](CHANGELOG.md) says what is new in 1.1, and what got worse. Every push to `main` builds an installer and replaces the one marked "latest build".
+
 ## Use it
 
 Put it on a guitar track **before** any amp or distortion. Pick a setting, then move the pedal.
@@ -12,14 +20,14 @@ Put it on a guitar track **before** any amp or distortion. Pick a setting, then 
 
 1. Press **A** to show automation.
 2. On the track, choose **Pitchy > Pedal**.
-3. Draw. The bottom of the lane is toe up, the top is toe down. Each point reads as the bend you will hear, such as `+7.0 semitones`.
+3. Draw. The bottom of the lane is the pedal at rest, the top is the pedal fully pressed, for bends down as well. Each point reads as the bend you will hear, such as `+7.0 semitones`.
 
 **Or do it by hand:** set the track to **Touch** or **Latch**, press play and drag the black square. Logic writes the line for you.
 
 **For bends that land where you drew them,** keep Pitchy on **Studio**, where it starts, and set two things in **Logic Pro > Settings > Audio > General**:
 
 - **Compensation: All**, so that Logic makes up for Studio's delay.
-- **Sample Accurate Automation: Volume, Pan, Sends, Plug-in Parameters**. Without it, Logic tells Pitchy where the pedal is once per buffer. Studio works straight lines out from that, as long as their corners are 60 ms apart or more. Corners 40 ms apart can be more than half a semitone off on an octave bend, and a sudden jump up to half a buffer late or early: 11 ms at 1024 samples.
+- **Sample Accurate Automation: Volume, Pan, Sends, Plug-in Parameters**. Without it, very quick movements are not followed exactly.
 
 | Control | What it does |
 | --- | --- |
@@ -33,17 +41,11 @@ Put it on a guitar track **before** any amp or distortion. Pick a setting, then 
 | **Live** | For playing through. With the pedal at rest, Classic and Chords pass your own note on with no added delay; 1989 is 4 ms behind. A bent note follows about 7 ms behind on a high single note, 16 ms in the middle of the neck, and 32 ms on low strings and chords. The first tenth of a second of a small downward bend is quicker. Drawn bends land late, by up to a buffer. |
 | **Bypass** | The switch. You can automate it. |
 
-Drag anywhere in the box to move the square. Double-click the number to type, use the arrow keys for one semitone (with Shift, a tenth), and Option-click for toe up.
+Drag anywhere in the box to move the square. Double-click the number to type, use the arrow keys for one semitone (with Shift, a tenth), and Option-click to go back to rest.
 
 After changing between Live and Studio, stop and start playback once. Logic only takes in a new delay when playback starts.
 
 Projects saved with version 1.0 open in Studio, because 1.0 left everyone in Live. If you play through Pitchy, press **Live**.
-
-## Install
-
-Download the `.pkg` from the **Releases** page. It isn't signed with a paid Apple Developer ID, so macOS stops it each time you download a new version. The [manual](docs/MANUAL.md) shows how to open it, and how to make a first bend.
-
-The [changelog](CHANGELOG.md) says what is new in 1.1, and what got worse. Every push to `main` builds an installer and replaces the one marked "latest build".
 
 ## What it is based on
 
@@ -53,6 +55,7 @@ The code is written from scratch. No DigiTech software, schematic or artwork is 
 
 Good to know:
 
+- With Logic's sample-accurate automation off, Pitchy hears where the pedal is once per buffer. Studio works straight lines out from that, as long as their corners are 60 ms apart or more. Corners 40 ms apart can be more than half a semitone off on an octave bend, and a sudden jump up to half a buffer late or early: 11 ms at 1024 samples.
 - When it hears a pick, it plays the pick from your recording in one piece. It misses some, mostly soft ones in fast lines, and their attack comes out softer.
 - Studio works on sound from before and after each moment, which is why it can't be played through.
 - There is no MIDI input. Logic can link a MIDI pedal to the **Pedal** parameter itself.
