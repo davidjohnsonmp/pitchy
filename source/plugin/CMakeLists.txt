@@ -74,6 +74,12 @@ target_link_libraries(pitchy_plugin_tests PRIVATE Pitchy pitchy_engine PitchyAss
 add_test(NAME plugin COMMAND pitchy_plugin_tests)
 
 if(APPLE)
+    # The licences stay with every copy of the plug-in: they are inside both bundles, in Contents/Resources.
+    set(notices ${CMAKE_SOURCE_DIR}/LICENSE ${CMAKE_SOURCE_DIR}/packaging/macos/resources/THIRD-PARTY-NOTICES.txt)
+    set_source_files_properties(${notices} PROPERTIES HEADER_FILE_ONLY TRUE MACOSX_PACKAGE_LOCATION Resources)
+    target_sources(Pitchy_AU PRIVATE ${notices})
+    target_sources(Pitchy_VST3 PRIVATE ${notices})
+
     # This one loads the plug-in that is installed on the machine, so ctest leaves it alone.
     add_executable(pitchy_au_tests ${CMAKE_SOURCE_DIR}/tests/au_tests.cpp)
     target_link_libraries(pitchy_au_tests PRIVATE "-framework AudioToolbox" "-framework CoreAudio" "-framework CoreFoundation")

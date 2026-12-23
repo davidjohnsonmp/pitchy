@@ -78,4 +78,4 @@ An Audio Unit host can also send ramps, and changes that fall inside a block. JU
 
 The FFT, the WAV helpers, the typeface and the installer script come from [hiccup-core](https://github.com/davidjohnsonmp/hiccup-core), which every Hiccup Audio plug-in shares. CMake fetches it at the commit pinned in `CMakeLists.txt`. To try changes to it, configure with `-DFETCHCONTENT_SOURCE_DIR_HICCUP_CORE=/path/to/hiccup-core`.
 
-The code is under the GNU AGPL v3, as the free JUCE licence requires. The typeface is based on Josefin Sans, under the SIL Open Font License (`fonts/OFL.txt` in hiccup-core).
+The code is under the GNU AGPL v3, as the free JUCE licence requires. The typeface is based on Josefin Sans, under the SIL Open Font License. Its licence, and those of the parts that JUCE brings, are in `packaging/macos/resources/THIRD-PARTY-NOTICES.txt` and inside both plug-ins, under `Contents/Resources`.

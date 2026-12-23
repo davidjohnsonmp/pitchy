@@ -92,6 +92,10 @@ jobs:
           sudo installer -pkg dist/*.pkg -target /
           test -d "/Library/Audio/Plug-Ins/Components/Pitchy.component"
           test -d "/Library/Audio/Plug-Ins/VST3/Pitchy.vst3"
+          for plugin in "/Library/Audio/Plug-Ins/VST3/Pitchy.vst3" "/Library/Audio/Plug-Ins/Components/Pitchy.component"; do
+            test -s "$plugin/Contents/Resources/LICENSE"
+            test -s "$plugin/Contents/Resources/THIRD-PARTY-NOTICES.txt"
+          done
           lipo "/Library/Audio/Plug-Ins/Components/Pitchy.component/Contents/MacOS/Pitchy" -verify_arch arm64 x86_64
           lipo "/Library/Audio/Plug-Ins/VST3/Pitchy.vst3/Contents/MacOS/Pitchy" -verify_arch arm64 x86_64
 
