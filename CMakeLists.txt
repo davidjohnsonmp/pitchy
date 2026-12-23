@@ -39,6 +39,10 @@ add_executable(pitchy_engine_tests tests/engine_tests.cpp)
 target_link_libraries(pitchy_engine_tests PRIVATE pitchy_engine)
 add_test(NAME engine COMMAND pitchy_engine_tests)
 
+# One line for each finding of the audit of December 2026. It fails while they stand, so it is built only when asked for.
+add_executable(audit_tests EXCLUDE_FROM_ALL tests/audit_tests.cpp)
+target_link_libraries(audit_tests PRIVATE pitchy_engine)
+
 add_executable(pitchy-render tools/render.cpp)
 target_link_libraries(pitchy-render PRIVATE pitchy_engine hiccup::core)
 
