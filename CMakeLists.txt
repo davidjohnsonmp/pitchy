@@ -3,7 +3,7 @@ cmake_minimum_required(VERSION 3.22)
 # Must be set before project() so it reaches the compiler checks.
 set(CMAKE_OSX_DEPLOYMENT_TARGET "10.15" CACHE STRING "Oldest macOS the plug-in supports")
 
-project(Pitchy VERSION 1.0.0 LANGUAGES C CXX)
+project(Pitchy VERSION 1.1.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -24,7 +24,8 @@ FetchContent_Declare(hiccup_core
 FetchContent_MakeAvailable(hiccup_core)
 
 add_library(pitchy_engine STATIC
-    source/engine/Splicer.cpp
+    source/engine/Vintage.cpp
+    source/engine/Focus.cpp
     source/engine/Spectral.cpp
     source/engine/Engine.cpp)
 target_include_directories(pitchy_engine PUBLIC source/engine)
@@ -37,6 +38,10 @@ enable_testing()
 add_executable(pitchy_engine_tests tests/engine_tests.cpp)
 target_link_libraries(pitchy_engine_tests PRIVATE pitchy_engine)
 add_test(NAME engine COMMAND pitchy_engine_tests)
+
+# One line for each finding of the audit of December 2026. It fails while they stand, so it is built only when asked for.
+add_executable(audit_tests EXCLUDE_FROM_ALL tests/audit_tests.cpp)
+target_link_libraries(audit_tests PRIVATE pitchy_engine)
 
 add_executable(pitchy-render tools/render.cpp)
 target_link_libraries(pitchy-render PRIVATE pitchy_engine hiccup::core)

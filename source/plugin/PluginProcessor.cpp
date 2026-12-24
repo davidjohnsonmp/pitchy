@@ -43,7 +43,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout Processor::createLayout()
     layout.add (std::make_unique<AudioParameterChoice> (ParameterID { ids::setting, 1 }, "Setting", names, 1));
     layout.add (std::make_unique<AudioParameterChoice> (ParameterID { ids::sound, 1 }, "Sound", StringArray { "Classic", "Chords", "1989" }, 0));
     // Changing this changes the delay, which Logic only takes in when playback starts. Not one to automate.
-    layout.add (std::make_unique<AudioParameterChoice> (ParameterID { ids::timing, 1 }, "Timing", StringArray { "Live", "Studio" }, 0, AudioParameterChoiceAttributes().withAutomatable (false)));
+    layout.add (std::make_unique<AudioParameterChoice> (ParameterID { ids::timing, 1 }, "Timing", StringArray { "Live", "Studio" }, 1, AudioParameterChoiceAttributes().withAutomatable (false)));
     layout.add (std::make_unique<AudioParameterBool> (ParameterID { ids::bypass, 1 }, "Bypass", false));
     return layout;
 }
@@ -60,14 +60,17 @@ Processor::Processor()
     timing = state.getRawParameterValue (ids::timing);
     bypass = state.getRawParameterValue (ids::bypass);
     bypassParameter = dynamic_cast<juce::AudioParameterBool*> (state.getParameter (ids::bypass));
+    automatable = { state.getParameter (ids::pedal), state.getParameter (ids::setting), state.getParameter (ids::sound), state.getParameter (ids::bypass) };
     state.addParameterListener (ids::setting, this);
     state.addParameterListener (ids::timing, this);
+    automatable[movesPedal]->addListener (this);
     engine.prepare (48000.0, 2);
 }
 
 Processor::~Processor()
 {
     cancelPendingUpdate();
+    automatable[movesPedal]->removeListener (this);
     state.removeParameterListener (ids::setting, this);
     state.removeParameterListener (ids::timing, this);
 }
@@ -79,6 +82,16 @@ void Processor::parameterChanged (const juce::String& id, float value)
     else
         triggerAsyncUpdate();
 }
+
+// The window says when it takes hold of the pedal. Any other move comes from the host.
+void Processor::parameterGestureChanged (int, bool starting) { held = starting; }
+void Processor::parameterValueChanged (int, float)
+{
+    movedByHand = held.load();
+    if (! held)
+        lastAutomated = juce::Time::getMillisecondCounter();
+}
+bool Processor::isPedalAutomated() const noexcept { return playing && juce::Time::getMillisecondCounter() - lastAutomated < 1500; }
 
 void Processor::handleAsyncUpdate()
 {
@@ -94,6 +107,8 @@ bool Processor::isBusesLayoutSupported (const BusesLayout& layouts) const
 void Processor::prepareToPlay (double sampleRate, int)
 {
     const juce::ScopedLock lock (getCallbackLock());
+    eventCount = 0;
+    unfinished = {};
     engine.prepare (sampleRate, juce::jlimit (1, 2, getMainBusNumInputChannels()));
     setLatencySamples (engine.latency (timing->load() > 0.5f ? pitchy::Timing::studio : pitchy::Timing::live));
 }
@@ -101,7 +116,88 @@ void Processor::prepareToPlay (double sampleRate, int)
 void Processor::reset()
 {
     const juce::ScopedLock lock (getCallbackLock());
+    eventCount = 0;
+    unfinished = {};
     engine.reset();
+}
+
+void Processor::automated (const juce::AudioProcessorParameter& parameter, int at, int over, float from, float to)
+{
+    const int i = eventCount.load (std::memory_order_relaxed);
+    if (i == mostEvents)
+        return;     // the parameter still gets there, if only at the start of a block
+    for (size_t w = 0; w < automatable.size(); ++w)
+        if (const auto* p = automatable[w]; p == &parameter)
+        {
+            const float before = over > 0 ? from : p->getValue();
+            events[(size_t) i] = { (What) w, at, over, p->convertFrom0to1 (before), p->convertFrom0to1 (to) };
+            eventCount.store (i + 1, std::memory_order_release);
+        }
+}
+
+// Turns `c` back to how things stood when the block started, and adds what happens in it.
+void Processor::addEvents (pitchy::Controls& c, int length)
+{
+    const int count = eventCount.exchange (0, std::memory_order_acquire);
+    int moveCount = 0, switchCount = 0;
+    bool exact = false;
+    pitchy::Switch now { 0, c.setting, c.sound, c.on };
+    const auto turn = [&now] (What what, float value)
+    {
+        if (what == picksSetting)
+            now.setting = juce::jlimit (0, pitchy::settingCount - 1, juce::roundToInt (value));
+        else if (what == picksSound)
+            now.sound = (pitchy::Sound) juce::jlimit (0, 2, juce::roundToInt (value));
+        else if (what == bypasses)
+            now.on = value < 0.5f;
+    };
+    for (int i = count; --i >= 0;)
+        turn (events[(size_t) i].what, events[(size_t) i].from);
+    c.setting = now.setting;
+    c.sound = now.sound;
+    c.on = now.on;
+
+    // They come in order, or close to it.
+    for (int i = 1; i < count; ++i)
+        for (auto k = (size_t) i; k > 0 && events[k].at < events[k - 1].at; --k)
+            std::swap (events[k], events[k - 1]);
+    for (int i = 0; i < count; ++i)
+    {
+        const auto& e = events[(size_t) i];
+        if (e.what == movesPedal)
+        {
+            moves[(size_t) moveCount++] = { e.at, e.over, e.from, e.to };
+            exact = exact || e.at > 0 || e.over > 0;
+        }
+        else
+        {
+            turn (e.what, e.to);
+            now.at = e.at;
+            switches[(size_t) switchCount++] = now;
+        }
+    }
+    // A single value for the start of the block says no more than the parameter itself. And a ramp
+    // that was sent once, for more than one block, carries on until the host says something else.
+    if (moveCount > 0 && ! exact)
+        moveCount = 0;
+    else if (moveCount == 0 && unfinished.over > 0 && juce::approximatelyEqual (unfinished.to, c.pedal))
+        moves[(size_t) moveCount++] = unfinished;
+    unfinished = {};
+    if (moveCount > 0)
+    {
+        lastAutomated = juce::Time::getMillisecondCounter();
+        if (auto last = moves[(size_t) moveCount - 1]; last.at + last.over > length)
+        {
+            last.at -= length;
+            unfinished = last;
+        }
+    }
+    onRamp = unfinished.over > 0 ? unfinished.from - (unfinished.to - unfinished.from) * (float) unfinished.at / (float) unfinished.over : -1.0f;
+
+    c.moves = moves.data();
+    c.moveCount = moveCount;
+    c.switches = switches.data();
+    c.switchCount = switchCount;
 }
 
 void Processor::render (juce::AudioBuffer<float>& buffer, bool forceBypass)
@@ -119,7 +215,17 @@ void Processor::render (juce::AudioBuffer<float>& buffer, bool forceBypass)
     c.sound = (pitchy::Sound) juce::jlimit (0, 2, juce::roundToInt (sound->load (std::memory_order_relaxed)));
     c.timing = timing->load (std::memory_order_relaxed) > 0.5f ? pitchy::Timing::studio : pitchy::Timing::live;
     c.pedal = juce::jlimit (0.0f, 1.0f, pedal->load (std::memory_order_relaxed));
-    c.on = ! forceBypass && bypass->load (std::memory_order_relaxed) < 0.5f;
+    c.on = bypass->load (std::memory_order_relaxed) < 0.5f;
+    c.byHand = movedByHand.load (std::memory_order_relaxed);
+    addEvents (c, total);
+    if (forceBypass)
+    {
+        c.on = false;
+        c.switchCount = 0;
+    }
+    if (const auto* head = getPlayHead())
+        if (const auto position = head->getPosition())
+            playing = position->getIsPlaying();
 
     float* pointers[2] = { buffer.getWritePointer (0), channels > 1 ? buffer.getWritePointer (1) : nullptr };
     engine.process (pointers, total, c);
@@ -131,6 +237,7 @@ void Processor::processBlockBypassed (juce::AudioBuffer<float>& buffer, juce::Mi
 void Processor::getStateInformation (juce::MemoryBlock& destination)
 {
     auto tree = state.copyState();
+    tree.setProperty ("version", 2, nullptr);
     tree.setProperty ("windowScale", windowScale.load(), nullptr);
     if (const auto xml = tree.createXml())
         copyXmlToBinary (*xml, destination);
@@ -142,7 +249,14 @@ void Processor::setStateInformation (const void* data, int size)
     if (xml == nullptr || ! xml->hasTagName (state.state.getType()))
         return;
     const auto tree = juce::ValueTree::fromXml (*xml);
-    windowScale = juce::jlimit (0.75f, 2.0f, (float) tree.getProperty ("windowScale", 1.0f));
+    windowScale = juce::jlimit (0.9f, 2.0f, (float) tree.getProperty ("windowScale", 1.0f));
+    // Version 1.0 started out in Live, where a drawn bend can't be on time, and saved no version number.
+    if (! tree.hasProperty ("version"))
+    {
+        auto timing = tree.getChildWithProperty ("id", ids::timing);
+        cameFromLive = timing.isValid() && (float) timing.getProperty ("value") < 0.5f;
+        timing.setProperty ("value", 1.0f, nullptr);
+    }
     state.replaceState (tree);
 }
 

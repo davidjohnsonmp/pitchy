@@ -1,25 +1,16 @@
 // Pitchy by Hiccup Audio
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #include "Engine.h"
+#include "measure.h"
 
-#include <cstdio>
-#include <cstring>
+#include <array>
 #include <functional>
 #include <random>
-#include <string>
 
 using namespace pitchy;
 
 namespace
 {
-int failures = 0;
-void check (bool ok, const std::string& what)
-{
-    failures += ok ? 0 : 1;
-    std::printf ("%s  %s\n", ok ? "ok  " : "FAIL", what.c_str());
-}
-
-using Audio = std::vector<float>;
 constexpr double pi = 3.14159265358979323846;
 
 // The standard library's own distributions give different numbers on different systems.
@@ -117,6 +108,164 @@ double rms (const Audio& a, double rate, double from, double to)
 
 double decibels (double g) { return 20.0 * std::log10 (std::max (1.0e-9, g)); }
 
+// Strings whose every partial is known, before and after bending. Whatever else comes out is an artefact.
+struct Take
+{
+    struct Partial
+    {
+        size_t from;
+        std::vector<double> phase;      // after bending
+        std::vector<float> size;
+    };
+    Audio played;
+    std::vector<Partial> partials;
+    std::vector<double> picks;
+    double rate = 48000.0;
+
+    using Line = std::function<double (double)>;    // semitones at a time
+
+    // `bend` is what the pedal does, over the time of the take. `finger` is what the hand does, over the time of the note.
+    void add (double hz, double at, double length, const Line& bend, const Line& finger = [] (double) { return 0.0; }, double level = 0.15)
+    {
+        Dice dice ((unsigned) (hz * 10.0));
+        const auto first = (size_t) (at * rate), count = std::min (played.size() - first, (size_t) (length * rate));
+        std::vector<double> own (count), bent (count);
+        for (size_t i = 0; i < count; ++i)
+        {
+            const double t = (double) i / rate;
+            own[i] = hz * std::exp2 (finger (t) / 12.0) / rate;
+            bent[i] = own[i] * std::exp2 (bend (at + t) / 12.0);
+        }
+        for (int k = 1; k * hz < 6500.0; ++k)
+        {
+            const double sharp = k * std::sqrt (1.0 + 1.2e-4 * k * k), start = 2.0 * pi * dice.even();
+            const double amount = level * std::abs (std::sin (k * 0.41)) * 1.6 / std::pow (k, 1.15), fade = 5.0 / (1.0 + k * hz / 1100.0);
+            Partial p { first, std::vector<double> (count), std::vector<float> (count) };
+            double x = start, y = start;
+            for (size_t i = 0; i < count; ++i)
+            {
+                const double t = (double) i / rate, left = length - t;
+                p.size[i] = (float) (amount * (1.0 - std::exp (-t / 0.001)) * std::exp (-6.9 * t / fade) * std::min (1.0, left / 0.02));
+                p.phase[i] = y;
+                played[first + i] += p.size[i] * (float) std::sin (x);
+                x += 2.0 * pi * sharp * own[i];
+                y += 2.0 * pi * sharp * bent[i];
+            }
+            partials.push_back (std::move (p));
+        }
+        for (int i = 0; i < (int) (0.006 * rate); ++i)
+            played[first + (size_t) i] += (float) (level * 0.4 * dice.bell() * std::exp (-i / (0.0012 * rate)));
+        picks.push_back (at);
+    }
+
+    // How loud the artefacts are next to the rest, in dB. Every partial is fitted at once, 56 ms at a time.
+    // Live's bent note follows yours by a little: up to `lag`. The delay that fits best is taken, but it is one
+    // delay for the whole take, and the pieces overlap. Otherwise a fault that comes back regularly could be
+    // stepped round, or hide in between.
+    double artefacts (const Audio& out, double delay, double lag) const
+    {
+        const int size = (int) (0.056 * rate), late = (int) std::lround (delay * rate), later = (int) std::lround (lag * rate), step = (int) (0.003 * rate);
+        std::vector<double> wrong ((size_t) (later / step + 1)), all (wrong.size(), 1.0e-12);
+        for (int start = 0; start + size + late + later < (int) out.size() && start + size < (int) played.size(); start += size / 2)
+        {
+            bool clear = true;
+            for (const double p : picks)
+                clear = clear && (p < start / rate - 0.018 || p > (start + size) / rate);
+            if (! clear)
+                continue;
+            std::vector<std::vector<double>> basis;
+            for (const auto& p : partials)
+            {
+                const int64_t offset = start - (int64_t) p.from;
+                if (offset < 0 || offset + size > (int64_t) p.phase.size() || p.size[(size_t) offset + (size_t) size / 2] < 5.0e-5f)
+                    continue;
+                std::vector<double> a ((size_t) size), b ((size_t) size);
+                for (int i = 0; i < size; ++i)
+                {
+                    const double w = (0.5 - 0.5 * std::cos (2.0 * pi * i / size)) * p.size[(size_t) (offset + i)] / p.size[(size_t) offset + (size_t) size / 2];
+                    a[(size_t) i] = w * std::sin (p.phase[(size_t) (offset + i)]);
+                    b[(size_t) i] = w * std::cos (p.phase[(size_t) (offset + i)]);
+                }
+                basis.push_back (std::move (a));
+                basis.push_back (std::move (b));
+            }
+            if (basis.empty())
+                continue;
+            const auto dot = [] (const std::vector<double>& x, const std::vector<double>& y)
+            {
+                double sum = 0.0;
+                for (size_t i = 0; i < x.size(); ++i)
+                    sum += x[i] * y[i];
+                return sum;
+            };
+            // Least squares, by way of Cholesky.
+            const size_t n = basis.size();
+            std::vector<double> m (n * n);
+            double trace = 0.0;
+            for (size_t r = 0; r < n; ++r)
+            {
+                for (size_t c = 0; c <= r; ++c)
+                    m[r * n + c] = dot (basis[r], basis[c]);
+                trace += m[r * n + r];
+            }
+            for (size_t r = 0; r < n; ++r)
+                for (size_t c = 0; c <= r; ++c)
+                {
+                    double sum = m[r * n + c] + (r == c ? 1.0e-6 * trace / (double) n : 0.0);
+                    for (size_t k = 0; k < c; ++k)
+                        sum -= m[r * n + k] * m[c * n + k];
+                    m[r * n + c] = r == c ? std::sqrt (std::max (1.0e-12, sum)) : sum / m[c * n + c];
+                }
+            for (int extra = 0; extra <= later; extra += step)
+            {
+                std::vector<double> rest ((size_t) size), v (n);
+                for (int i = 0; i < size; ++i)
+                    rest[(size_t) i] = (0.5 - 0.5 * std::cos (2.0 * pi * i / size)) * out[(size_t) (start + late + extra + i)];
+                const double loud = dot (rest, rest) + 1.0e-12;
+                for (size_t r = 0; r < n; ++r)
+                {
+                    v[r] = dot (basis[r], rest);
+                    for (size_t k = 0; k < r; ++k)
+                        v[r] -= m[r * n + k] * v[k];
+                    v[r] /= m[r * n + r];
+                }
+                for (size_t r = n; r-- > 0;)
+                {
+                    for (size_t k = r + 1; k < n; ++k)
+                        v[r] -= m[k * n + r] * v[k];
+                    v[r] /= m[r * n + r];
+                }
+                for (size_t r = 0; r < n; ++r)
+                    for (size_t i = 0; i < rest.size(); ++i)
+                        rest[i] -= v[r] * basis[r][i];
+                wrong[(size_t) (extra / step)] += dot (rest, rest);
+                all[(size_t) (extra / step)] += loud;
+            }
+        }
+        double least = 1.0e9;
+        for (size_t i = 0; i < wrong.size(); ++i)
+            least = std::min (least, wrong[i] / all[i]);
+        return 10.0 * std::log10 (least + 1.0e-12);
+    }
+};
+
+// Plays a take through, asking about every block before it goes. The answer may shorten the block.
+Audio play (const Audio& in, double rate, int block, const std::function<Controls (int first, int& count)>& ask)
+{
+    Engine e;
+    e.prepare (rate, 1);
+    Audio out = in;
+    for (int i = 0; i < (int) out.size();)
+    {
+        int count = std::min (block, (int) out.size() - i);
+        const auto c = ask (i, count);
+        float* part[2] = { out.data() + i, nullptr };
+        e.process (part, count, c);
+        i += count;
+    }
+    return out;
+}
+
 const char* nameOf (Sound s) { return s == Sound::classic ? "Classic" : (s == Sound::chords ? "Chords" : "1989"); }
 const char* nameOf (Timing t) { return t == Timing::live ? "Live" : "Studio"; }
 } // namespace
@@ -156,6 +305,25 @@ int main()
             check (worst <= (sound == Sound::vintage ? 12.0 : 4.0), std::string (nameOf (sound)) + " " + nameOf (timing) + ": all bends and harmonies in tune, worst " + std::to_string ((int) worst) + " cents " + (worst > 0 ? "(" + where + ")" : ""));
         }
 
+    // 1989 joins its two playing points a whole number of cycles apart. High up the neck a cycle is so short that
+    // the least error in it is heard as a wrong pitch, most of all on the widest bends.
+    for (const double hz : { 659.26, 987.77 })
+    {
+        Audio high ((size_t) (rate * 1.6));
+        pluck (high, rate, hz, 0.2);
+        for (const auto timing : timings)
+        {
+            double worst = 0.0;
+            for (int i = 0; i < 10; ++i)
+            {
+                const double wanted = hz * ratioOf (settings[(size_t) i].toeDown);
+                const auto out = run (high, rate, [&] (double) { return with (i, Sound::vintage, timing, 1.0f); });
+                worst = std::max (worst, std::abs (1200.0 * std::log2 (peakNear (out, rate, wanted, 0.6, 1.5) / wanted)));
+            }
+            check (worst <= 12.0, std::string ("1989 ") + nameOf (timing) + ", a note of " + text (hz, 0) + " Hz: ten bends in tune, worst " + text (worst, 1) + " cents");
+        }
+    }
+
     // Harmony keeps your own note and adds the other as loud. Detune brings in its copy with the pedal.
     {
         const auto out = run (a3, rate, [] (double) { return with (14, Sound::chords, Timing::studio, 0.0f); });
@@ -183,6 +351,62 @@ int main()
             }
             check (low < 0.35 * high, std::string (settings[(size_t) s].name) + ": beats as " + std::to_string ((int) -cents) + " cents should");
         }
+    }
+
+    // Live has nothing to do to your own note at toe up, and doesn't touch it. A bend and back leaves it as it was.
+    for (const auto sound : { Sound::classic, Sound::chords })
+    {
+        const auto out = run (a3, rate, [&] (double t) { return with (4, sound, Timing::live, t > 0.7 && t < 0.9 ? 1.0f : 0.0f); }, 64);
+        double difference = 0.0;
+        for (size_t i = 0; i < out.size(); ++i)
+            if (i < (size_t) (0.69 * rate) || i > (size_t) (0.93 * rate))
+                difference = std::max (difference, (double) std::abs (out[i] - a3[i]));
+        check (difference < 1.0e-6, std::string (nameOf (sound)) + " Live: toe up is your guitar alone, with no delay");
+    }
+
+    // What counts as a pick. A chord that is left to ring comes round to its loudest again and again, and isn't one.
+    {
+        const auto picksIn = [&] (const Audio& played)
+        {
+            Attacks a;
+            a.prepare (rate);
+            std::vector<double> all;
+            int64_t last = Attacks::none;
+            for (size_t i = 0; i < played.size(); ++i)
+            {
+                a.push (played[i], (int64_t) i);
+                if (const auto n = a.last ((int64_t) i); n != last)
+                    all.push_back ((double) (last = n) / rate);
+            }
+            return all;
+        };
+        const auto unbent = [] (double) { return 0.0; };
+        int extra = 0, played = 0, heard = 0;
+        for (const auto& strings : { std::vector<double> { 61.74, 92.5, 123.47 }, { 55.0, 82.41, 110.0 }, { 82.41, 123.47, 146.83, 196.0, 246.94 }, { 65.41, 98.0, 130.81, 164.81, 246.94 }, { 61.74, 82.41 } })
+            for (int k = 0; k < 6; ++k)
+            {
+                Take t;
+                t.played.resize ((size_t) (rate * 2.4));
+                for (const double hz : strings)
+                    t.add (hz + 0.13 * k, 0.1, 2.25, unbent, unbent, 0.1);
+                extra += (int) picksIn (t.played).size() - 1;
+            }
+        for (int k = 0; k < 4; ++k)
+        {
+            Take t;
+            t.played.resize ((size_t) (rate * 2.0));
+            const double step[] = { 0, 3, 5, 7, 10, 12, 15, 12, 10, 7, 5, 3 };
+            for (int i = 0; i < 14; ++i)
+                t.add ((164.8 + 0.1 * k) * std::exp2 (step[i % 12] / 12.0), 0.1 + 0.125 * i, 0.1225, unbent);
+            const auto got = picksIn (t.played);
+            for (const double p : t.picks)
+            {
+                ++played;
+                heard += std::any_of (got.begin(), got.end(), [p] (double g) { return std::abs (g - p) < 0.005; }) ? 1 : 0;
+            }
+        }
+        check (extra == 0, "held chords: " + std::to_string (extra) + " picks heard that weren't played, in 30 chords");
+        check (heard >= played * 9 / 10, "a line of even picks: " + std::to_string (heard) + " of " + std::to_string (played) + " heard within 5 ms");
     }
 
     // The switch, and the timing Logic relies on.
@@ -310,6 +534,248 @@ int main()
         }
     }
 
+    // How clean it is, for a line up the neck, a wide bend with vibrato lower down, and a chord.
+    {
+        const auto lead = [] (Take& t, const Take::Line& bend)
+        {
+            const auto vibrato = [] (double s) { return 0.2 * std::clamp ((s - 0.15) / 0.15, 0.0, 1.0) * std::sin (2.0 * pi * 5.5 * s); };
+            t.add (493.9, 0.1, 0.42, bend, vibrato);
+            t.add (740.0, 0.55, 0.2, bend);
+            t.add (987.8, 0.78, 0.9, bend, vibrato);
+        };
+        const auto solo = [] (Take& t, const Take::Line& bend)
+        {
+            t.add (196.0, 0.1, 0.8, bend, [] (double s) { return 2.0 * std::clamp ((s - 0.15) / 0.15, 0.0, 1.0) + 0.3 * std::clamp ((s - 0.4) / 0.15, 0.0, 1.0) * std::sin (2.0 * pi * 5.5 * s); });
+            t.add (146.8, 0.95, 0.75, bend);
+        };
+        const auto chord = [] (Take& t, const Take::Line& bend)
+        {
+            int i = 0;
+            for (const double hz : { 82.4, 123.5, 164.8, 207.7, 246.9, 329.6 })
+                t.add (hz, 0.1 + 0.008 * i++, 1.5, bend, [] (double) { return 0.0; }, 0.08);
+        };
+        const auto still = [] (double semitones) { return [semitones] (double) { return semitones; }; };
+        const auto swoop = [] (double t) { return 12.0 * std::clamp ((t - 1.0) / 0.06, 0.0, 1.0); };
+        struct Case { const char* name; std::function<void (Take&, const Take::Line&)> notes; int setting; Take::Line bend; double studio, live; };   // at worst, in dB
+        const Case cases[] = {
+            { "a lead line, 1 octave up", lead, 1, still (12.0), -37.0, -29.0 },
+            { "a lead line, 1 octave down", lead, 7, still (-12.0), -44.0, -39.0 },
+            { "a wide finger bend low down, 1 octave up", solo, 1, still (12.0), -32.0, -17.0 },
+            { "a chord, 5th up", chord, 2, still (7.0), -30.0, -21.0 },
+            { "a chord, 1 octave down", chord, 7, still (-12.0), -37.0, -33.0 },
+            { "a held note, swept 1 octave up in 60 ms", lead, 1, swoop, -43.0, -19.0 },
+        };
+        for (const auto& c : cases)
+        {
+            Take take;
+            take.played.resize ((size_t) (rate * 1.75));
+            c.notes (take, c.bend);
+            take.played.resize ((size_t) (rate * 1.9));
+            const double end = settings[(size_t) c.setting].toeDown;
+            for (const auto timing : timings)
+            {
+                const auto out = run (take.played, rate, [&] (double t) { return with (c.setting, Sound::classic, timing, (float) (c.bend (t) / end)); }, 64);
+                Engine e;
+                e.prepare (rate, 1);
+                const double worst = timing == Timing::studio ? c.studio : c.live, found = take.artefacts (out, e.latency (timing) / rate, timing == Timing::studio ? 0.0 : 0.040);
+                check (found < worst, std::string (nameOf (timing)) + ", " + c.name + ": artefacts " + text (-found) + " dB down");
+            }
+        }
+    }
+
+    // The first tenth of a second of a small bend, as in a guitar that is tuned down. The recording itself can be
+    // played for that long, which is far cleaner than frames can be so soon after a pick. The measure
+    // finds two pieces here, 18 to 74 and 46 to 102 ms after the pick. Live can't do this upwards.
+    for (const auto timing : timings)
+        for (const double semitones : { -2.0, -1.0, 1.0, 2.0 })
+        {
+            if (timing == Timing::live && semitones > 0.0)
+                continue;
+            double worst = -1000.0;
+            for (const auto& strings : { std::vector<double> { 82.41, 123.47, 146.83, 196.0, 246.94 }, { 61.74, 92.5, 123.47 } })
+            {
+                Take take;
+                take.played.resize ((size_t) (rate * 0.278));
+                for (const double hz : strings)
+                    take.add (hz, 0.15, 0.128, [semitones] (double) { return semitones; }, [] (double) { return 0.0; }, 0.1);
+                take.played.resize ((size_t) (rate * 0.5));
+                const auto out = run (take.played, rate, [&] (double) { return with (semitones < 0.0 ? 4 : 1, Sound::classic, timing, (float) (semitones < 0.0 ? semitones / -2.0 : semitones / 12.0)); }, 64);
+                Engine e;
+                e.prepare (rate, 1);
+                worst = std::max (worst, take.artefacts (out, e.latency (timing) / rate, timing == Timing::studio ? 0.0 : 0.012));
+            }
+            check (worst < -50.0, std::string (nameOf (timing)) + ", a chord just picked, " + text (semitones, 0) + " semitones: artefacts " + text (-worst) + " dB down");
+        }
+
+    // Notes that ring until the next pick, as when one string is picked again and again. The bent sound has to go on until
+    // the new pick is heard, however far the bend has carried it. The measure above leaves out every piece with a pick in it.
+    for (const auto timing : timings)
+    {
+        int holes = 0, played = 0;
+        double longest = 0.0;
+        for (const auto sound : { Sound::classic, Sound::chords })
+            for (const int s : { 0, 1, 2, 4, 7 })
+                for (const double gap : { 0.08, 0.1, 0.18, 0.26 })
+                {
+                    Audio in ((size_t) (rate * 1.7));
+                    const double notes[] = { 196.0, 220.0, 246.9, 261.6, 293.7 };
+                    int k = 0;
+                    for (double t = 0.2; t < 1.45; t += gap, ++k)
+                        pluck (in, rate, notes[k % 5], t, 0.2, gap, 5u + (unsigned) k);
+                    played += k - 1;
+                    const auto out = run (in, rate, [&] (double) { return with (s, sound, timing, 1.0f); });
+                    Engine e;
+                    e.prepare (rate, 1);
+                    std::vector<double> sum (out.size() + 1, 0.0);
+                    for (size_t i = 0; i < out.size(); ++i)
+                        sum[i + 1] = sum[i] + (double) out[i] * out[i];
+                    // 12 samples or more in a row that are 60 dB under the 20 ms around them
+                    const auto around = (size_t) (rate * 0.01);
+                    int quiet = 0;
+                    for (size_t i = (size_t) (rate * 0.3) + (size_t) e.latency (timing); i < (size_t) (rate * 1.4) + (size_t) e.latency (timing); ++i)
+                    {
+                        if (std::abs (out[i]) < 0.001 * std::sqrt ((sum[i + around] - sum[i - around]) / (2.0 * (double) around)))
+                        {
+                            ++quiet;
+                            continue;
+                        }
+                        holes += quiet >= 12 ? 1 : 0;
+                        longest = std::max (longest, quiet * 1000.0 / rate);
+                        quiet = 0;
+                    }
+                }
+        check (holes == 0, std::string (nameOf (timing)) + ", notes that ring until the next pick: " + std::to_string (holes) + " silences in " + std::to_string (played) + " notes, longest " + text (longest, 2) + " ms");
+    }
+
+    // The pedal is stamped just after a pick, when Live has taken up the note expecting no bend, or a bend down.
+    for (const auto sound : { Sound::classic, Sound::chords })
+    {
+        double latest = 0.0;
+        for (const double after : { 0.002, 0.005, 0.01 })
+        {
+            Audio in ((size_t) (rate * 0.6));
+            pluck (in, rate, 440.0, 0.2, 0.2);
+            const auto out = run (in, rate, [&] (double t) { return with (10, sound, Timing::live, t < 0.2 + after ? 0.0f : 1.0f); }, 16);
+            Audio bent = out;   // Harmony plays your own note as well
+            for (size_t i = 0; i < bent.size(); ++i)
+                bent[i] -= 0.70710678f * in[i];
+            double at = 1.0;
+            for (double t = 0.2 + after; t < 0.3 && at >= 1.0; t += 0.0005)
+                if (std::abs (1200.0 * std::log2 (peakNear (bent, rate, 880.0, t, t + 0.015) / 880.0)) < 60.0)
+                    at = t - 0.2 - after;
+            latest = std::max (latest, at);
+        }
+        check (latest < 0.005, std::string (nameOf (sound)) + " Live, the pedal stamped just after a pick: an octave up is there within " + text (latest * 1000.0, 1) + " ms");
+    }
+
+    // Strings stopped dead have to stop. Nothing may ring on because the engine still has it in view, or, in Live,
+    // because it is still on its way.
+    for (const auto sound : { Sound::classic, Sound::chords })
+        for (const auto timing : timings)
+            for (const int s : { 1, 7 })
+            {
+                Take take;
+                take.played.resize ((size_t) (rate * 1.2));
+                for (const double hz : { 82.4, 123.5, 164.8 })
+                    take.add (hz, 0.1, 0.5, [] (double) { return 0.0; });
+                const auto out = run (take.played, rate, [&] (double) { return with (s, sound, timing, 1.0f); });
+                Engine e;
+                e.prepare (rate, 1);
+                const double stop = 0.6 + e.latency (timing) / rate, left = decibels (rms (out, rate, stop + 0.015, stop + 0.06) / rms (out, rate, stop - 0.2, stop - 0.05));
+                check (left < -38.0, std::string (nameOf (sound)) + " " + nameOf (timing) + ", " + settings[(size_t) s].name + ": a damped chord is " + text (-left) + " dB down 15 ms later");
+            }
+
+    // When a bend lands, against when it was drawn. Hosts say where the pedal is once per block, some cut
+    // a block short at a corner or a jump, and some send the line itself.
+    {
+        Audio tone ((size_t) (rate * 1.6));
+        for (size_t i = 0; i < tone.size(); ++i)
+            tone[i] = 0.2f * (float) std::sin (2.0 * pi * 440.0 * (double) i / rate);
+        enum class Host { plain, cuts, sends };
+        const auto lateness = [&] (Timing timing, int block, int over, Host host)
+        {
+            constexpr int start = 48147;
+            const auto at = [over] (int i) { return (float) std::clamp ((double) (i - start + (over == 0)) / std::max (1, over), 0.0, 1.0); };
+            PedalMove move;
+            const auto out = play (tone, rate, block, [&] (int first, int& count)
+            {
+                auto c = with (1, Sound::classic, timing, at (first));
+                for (const int corner : { start, start + over })
+                    if (host == Host::cuts && corner > first && corner < first + count)
+                        count = corner - first;
+                if (host == Host::sends && first < start + std::max (1, over) && first + count > start)
+                {
+                    move = { start - first, over, 0.0f, 1.0f };
+                    c.moves = &move;
+                    c.moveCount = 1;
+                }
+                return c;
+            });
+            Engine e;
+            e.prepare (rate, 1);
+            std::pair<double, double> range { 1.0e9, -1.0e9 };
+            for (const double part : { 0.25, 0.5, 0.75 })
+            {
+                const double late = 1000.0 * (timeOf (out, rate, 0.9, 12.0 * part, true) - (start + part * over + e.latency (timing)) / rate);
+                range = { std::min (range.first, late), std::max (range.second, late) };
+            }
+            return range;
+        };
+        const auto report = [&] (const std::string& what, std::pair<double, double> r, double soonest, double latest)
+        {
+            check (r.first > soonest && r.second < latest, what + ": " + text (r.first) + " to " + text (r.second) + " ms late");
+        };
+        for (const int block : { 64, 512, 1024 })
+        {
+            const double length = 1000.0 * block / rate;
+            const std::string size = ", blocks of " + std::to_string (block);
+            report ("Studio, a drawn swoop" + size, lateness (Timing::studio, block, 2880, Host::plain), -1.0, 1.0);
+            report ("Studio, a drawn jump" + size, lateness (Timing::studio, block, 0, Host::plain), -0.5 * length - 2.0, 0.5 * length + 2.0);
+            report ("Studio, a jump the block was cut for" + size, lateness (Timing::studio, block, 0, Host::cuts), -2.0, 2.0);
+            report ("Studio, a swoop the block was cut for" + size, lateness (Timing::studio, block, 2880, Host::cuts), -1.0, 1.0);
+            report ("Studio, a swoop sent as a line" + size, lateness (Timing::studio, block, 2880, Host::sends), -1.0, 1.0);
+            report ("Studio, a jump sent to the sample" + size, lateness (Timing::studio, block, 0, Host::sends), -2.0, 2.0);
+            report ("Live, a drawn swoop" + size, lateness (Timing::live, block, 2880, Host::plain), 0.0, length + 6.0);
+            report ("Live, a swoop sent as a line" + size, lateness (Timing::live, block, 2880, Host::sends), 0.0, 4.0);
+            report ("Live, a jump sent to the sample" + size, lateness (Timing::live, block, 0, Host::sends), 0.0, 6.0);
+        }
+
+        // Up and straight back down, with the turn somewhere inside a block. Where, is down to luck, so try a few.
+        for (const int block : { 512, 1024 })
+        {
+            double worst = 0.0;
+            for (int start = 48000; start < 48000 + block; start += block / 8 + 1)
+            {
+                constexpr int over = 1920;
+                constexpr double top = 0.8;
+                const auto out = play (tone, rate, block, [&] (int first, int&) { return with (1, Sound::classic, Timing::studio, (float) (top * std::clamp (1.0 - std::abs (first - start - over) / (double) over, 0.0, 1.0))); });
+                Engine e;
+                e.prepare (rate, 1);
+                const double turn = (start + over + e.latency (Timing::studio)) / rate, flank = 0.25 * over / rate;
+                worst = std::max (worst, std::abs (timeOf (out, rate, 0.9, 12.0 * top * 0.75, true) - (turn - flank)));
+                worst = std::max (worst, std::abs (timeOf (out, rate, turn, 12.0 * top * 0.75, false) - (turn + flank)));
+            }
+            check (worst < 0.003, "Studio, up and down in 80 ms, blocks of " + std::to_string (block) + ": within " + text (1000.0 * worst) + " ms");
+        }
+
+        // The switch, too.
+        for (const bool cut : { false, true })
+        {
+            constexpr int start = 48147, block = 1024;
+            const auto out = play (tone, rate, block, [&] (int first, int& count)
+            {
+                if (cut && first < start && first + count > start)
+                    count = start - first;
+                return with (1, Sound::classic, Timing::studio, 1.0f, first < start);
+            });
+            Engine e;
+            e.prepare (rate, 1);
+            const double late = 1000.0 * (timeOf (out, rate, 0.9, 6.0, false) - (start + e.latency (Timing::studio)) / rate);
+            const double most = cut ? 4.0 : 500.0 * block / rate + 4.0;
+            check (std::abs (late) < most, std::string ("Studio, switching off") + (cut ? " where the block was cut" : "") + ": " + text (late) + " ms late");
+        }
+    }
+
     // Nothing depends on how the host slices time.
     for (const auto sound : sounds)
         for (const auto timing : timings)
@@ -362,6 +828,23 @@ int main()
                 }
                 check (worst < 0.05, std::string (nameOf (sound)) + " " + nameOf (timing) + ": random stamping doesn't click, " + std::to_string (worst).substr (0, 6));
             }
+        // A low chord that beats, with the pedal leaving rest and coming back again and again, in 20 ms. Live changes
+        // over between your own note, the recording and the frames all the time.
+        Audio beating ((size_t) (rate * 6.0));
+        for (const double hz : { 61.74, 92.5, 123.47 })
+            for (int k = 1; k <= 8; ++k)
+                for (size_t i = 0; i < beating.size(); ++i)
+                    beating[i] += (float) (0.2 / 3.0 / k * std::sin (2.0 * pi * hz * k * (double) i / rate + k * k + hz));
+        for (const auto sound : { Sound::classic, Sound::chords })
+            for (const int s : { 1, 2, 4 })
+            {
+                const auto out = run (beating, rate, [s, sound] (double t) { const double x = std::fmod (t, 0.473); return with (s, sound, Timing::live, (float) std::clamp (x < 0.24 ? x / 0.02 : (0.26 - x) / 0.02, 0.0, 1.0)); }, 32);
+                double worst = 0.0;
+                for (size_t i = (size_t) (0.3 * rate); i < out.size(); ++i)
+                    worst = std::max (worst, std::abs (out[i] - 3.0 * out[i - 1] + 3.0 * out[i - 2] - (double) out[i - 3]));
+                check (worst < 0.003, std::string (nameOf (sound)) + " Live, " + settings[(size_t) s].name + ": leaving rest and coming back doesn't click, " + std::to_string (worst).substr (0, 6));
+            }
+
         // And changing sound or timing while it plays.
         int step = 0;
         const auto out = run (steady, rate, [&] (double) { const int k = step++ / 60; return with (1, sounds[k % 3], timings[(k / 3) % 2], 0.6f); }, 128);
@@ -410,6 +893,31 @@ int main()
         check (tuned, std::to_string ((int) other) + " Hz: in tune");
         check (sane, std::to_string ((int) other) + " Hz: broken input can't get through");
     }
+    // Nor can a host that has lost its way: moves out of range, out of order and out of the block.
+    for (const auto timing : timings)
+    {
+        Audio tone ((size_t) (rate * 1.5));
+        for (size_t i = 0; i < tone.size(); ++i)
+            tone[i] = 0.2f * (float) std::sin (2.0 * pi * 440.0 * (double) i / rate);
+        Dice dice (7);
+        std::array<PedalMove, 5> moves;
+        const auto out = play (tone, rate, 256, [&] (int first, int&)
+        {
+            auto c = with (0, Sound::classic, timing, 0.5f);
+            if (first < (int) (0.7 * rate))
+            {
+                for (auto& m : moves)
+                    m = { (int) (2000.0 * dice.even()) - 700, (int) (900.0 * dice.even()) * (dice.even() < 0.5), (float) (9.0 * dice.even() - 4.0), (float) (9.0 * dice.even() - 4.0) };
+                c.moves = moves.data();
+                c.moveCount = (int) moves.size();
+            }
+            return c;
+        });
+        double loudest = 0.0;
+        for (const float x : out)
+            loudest = std::max (loudest, std::isfinite (x) ? (double) std::abs (x) : 1.0e9);
+        check (loudest < 0.4 && std::abs (1200.0 * std::log2 (peakNear (out, rate, 880.0, 1.1, 1.45) / 880.0)) < 4.0, std::string (nameOf (timing)) + ": nonsense from the host does no harm");
+    }
     {
         const Audio nothing ((size_t) rate, 0.0f);
         double loudest = 0.0;
@@ -420,6 +928,5 @@ int main()
         check (loudest == 0.0, "silence stays silent");
     }
 
-    std::printf ("\n%s\n", failures == 0 ? "All good." : "There were failures.");
-    return failures == 0 ? 0 : 1;
+    return finish();
 }
