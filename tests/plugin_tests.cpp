@@ -350,6 +350,76 @@ int main (int argc, char** argv)
         p.setPlayHead (nullptr);
     }
 
+    // Once drawn, the pedal's line only slides to the left. Nothing in it moves up or down any more.
+    {
+        Processor p;
+        std::unique_ptr<juce::AudioProcessorEditor> editor (p.createEditor());
+        auto& panel = dynamic_cast<Editor*> (editor.get())->content();
+        auto& pedal = panel.treadle();
+        const auto points = [&]
+        {
+            std::vector<juce::Point<float>> all;
+            const auto path = pedal.trail();
+            for (juce::PathFlatteningIterator i (path, {}, 0.02f); i.next();)
+            {
+                if (all.empty())
+                    all.push_back ({ i.x1, i.y1 });
+                all.push_back ({ i.x2, i.y2 });
+            }
+            return all;
+        };
+        const auto heightAt = [] (const std::vector<juce::Point<float>>& all, float x)
+        {
+            size_t k = 1;
+            while (k + 1 < all.size() && all[k].x < x)
+                ++k;
+            const auto a = all[k - 1], b = all[k];
+            return b.x > a.x ? a.y + (b.y - a.y) * (x - a.x) / (b.x - a.x) : b.y;
+        };
+        // What a hand does: drags, stops, a stamp down, a stamp up, and a quick shake.
+        const auto hand = [] (double t)
+        {
+            t = std::fmod (t, 4.0);
+            return (float) (t < 0.4 ? 0.3 + 1.6 * t : t < 1.0 ? 0.94 - 1.4 * (t - 0.4) : t < 1.5 ? 0.1 : t < 1.6 ? 1.0 : t < 2.2 ? 0.45 : t < 2.5 ? 0.45 - (t - 2.2) : t < 3.2 ? 0.15 + 0.1 * std::sin (18.0 * t) : 0.3);
+        };
+        double now = 0.0;
+        for (; now < 6.0; now += 0.025)
+        {
+            set (p, ids::pedal, hand (now));
+            panel.refresh();
+        }
+        // The square, 24 across, covers the place where the line is being drawn.
+        const float left = 20.0f, right = pedal.thumb().x - 12.0f, speed = pedal.trailSpeed();
+        const auto worstWith = [&] (std::initializer_list<double> frames)
+        {
+            float worst = 0.0f;
+            auto before = points();
+            for (int turn = 0; turn < 100; ++turn)
+                for (const double wait : frames)
+                {
+                    now += wait;
+                    set (p, ids::pedal, hand (now));
+                    panel.refresh (wait);
+                    const auto after = points();
+                    const float moved = speed * (float) wait;
+                    for (float x = left + moved; x < right; x += 0.5f)
+                        worst = std::max (worst, std::abs (heightAt (after, x - moved) - heightAt (before, x)));
+                    before = after;
+                }
+            return worst;
+        };
+        const float even = worstWith ({ 0.025 });
+        check (even < 0.25f, "the pedal's line keeps its shape as it slides, to " + std::to_string (even) + " points");
+        const float screen = worstWith ({ 1.0 / 60.0, 1.0 / 60.0, 1.0 / 30.0, 1.0 / 120.0 });
+        check (screen < 0.25f, "and on a screen that misses a frame now and then, to " + std::to_string (screen) + " points");
+        const auto line = points();
+        check (line.back().getDistanceFrom (pedal.thumb()) < 0.01f, "the line meets the square");
+        bool forwards = true;
+        for (size_t k = 1; k < line.size(); ++k)
+            forwards = forwards && line[k].x >= line[k - 1].x;
+        check (forwards, "the line never doubles back");
+    }
+
     if (argc > 2 && juce::String (argv[1]) == "snapshot")
     {
         const auto folder = juce::File::getCurrentWorkingDirectory().getChildFile (argv[2]);

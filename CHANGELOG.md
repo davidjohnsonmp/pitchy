@@ -23,6 +23,7 @@ Not released yet. "1.0" is the version before it. The figures come from tests on
 ### Fixed
 
 - **1989** stays in tune up the neck. High notes came out up to 75 cents wrong two octaves down, and more than that three octaves down. Single high notes are less rough as a result. Chords wobble as before.
+- The line that the pedal draws keeps its shape as it slides to the left. Peaks and corners used to wobble. It now moves in step with the screen as well.
 - The installer carries the licences of the typeface and of the parts that JUCE brings.
 - VoiceOver is told which setting, sound and timing are chosen.
 

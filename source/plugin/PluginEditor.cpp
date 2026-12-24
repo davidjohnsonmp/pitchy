@@ -227,6 +227,53 @@ namespace
 constexpr float lineLeft = 18.0f, lineTop = 112.0f, lineFoot = 44.0f, labelWidth = 138.0f, thumbSize = 24.0f;
 }
 
+void Trail::reset (float place)
+{
+    pedal = place;
+    round.fill (place);
+    spare = 0.0;
+    steps = 0;
+    resting = 1.0e9;
+    marks.assign ((size_t) std::ceil ((length + late) / spacing) + 2, { place, 0.0f });
+}
+
+void Trail::advance (double seconds, float place)
+{
+    seconds = juce::jlimit (0.0, length + late, seconds);
+    resting = juce::approximatelyEqual (place, pedal) ? resting + seconds : 0.0;
+    static const float follow = 1.0f - (float) std::exp (-step / pen);
+    const int count = (int) ((spare + seconds) / step);
+    for (int i = 1; i <= count; ++i)
+    {
+        float towards = pedal + (place - pedal) * (float) i / (float) count;
+        for (auto& r : round)
+            towards = r += follow * (towards - r);
+        if (++steps * step >= spacing - 0.5 * step)
+        {
+            marks.pop_front();
+            marks.push_back (mark());
+            steps = 0;
+        }
+    }
+    spare += seconds - count * step;
+    pedal = place;
+}
+
+std::vector<Trail::Point> Trail::points() const
+{
+    std::vector<Point> all;
+    all.reserve (marks.size() + 1);
+    double age = spare + steps * step + spacing * (double) (marks.size() - 1);
+    for (const auto& m : marks)
+    {
+        all.push_back ({ age, m.place, m.slope });
+        age -= spacing;
+    }
+    if (steps > 0)
+        all.push_back ({ spare, mark().place, mark().slope });
+    return all;
+}
+
 Pedal::Pedal (juce::AudioProcessorValueTreeState& s)
     : pedalAttachment (*s.getParameter (ids::pedal), [this] (float v)
       {
@@ -238,13 +285,7 @@ Pedal::Pedal (juce::AudioProcessorValueTreeState& s)
       }),
       settingAttachment (*s.getParameter (ids::setting), [this] (float v)
       {
-          const bool wasLevel = isLevel();
           index = juce::jlimit (0, pitchy::settingCount - 1, juce::roundToInt (v));
-          if (wasLevel != isLevel() || line.empty())
-          {
-              drawn = valueAt (pedal);
-              line.assign ((size_t) length, drawn);
-          }
           finishTyping (false);
           repaint();
       })
@@ -254,8 +295,7 @@ Pedal::Pedal (juce::AudioProcessorValueTreeState& s)
     setMouseCursor (juce::MouseCursor::UpDownResizeCursor);
     settingAttachment.sendInitialUpdate();
     pedalAttachment.sendInitialUpdate();
-    drawn = valueAt (pedal);
-    line.assign ((size_t) length, drawn);
+    line.reset (pedal);
 }
 
 Pedal::~Pedal() { entry.reset(); }
@@ -272,17 +312,49 @@ float Pedal::heightOf (float value) const
 juce::Point<float> Pedal::thumb() const { return { (float) getWidth() - labelWidth - thumbSize * 0.5f, heightOf (valueAt (pedal)) }; }
 juce::Rectangle<float> Pedal::numberArea() const { return { 18.0f, 14.0f, 330.0f, 48.0f }; }
 
-void Pedal::tick()
+void Pedal::tick (double seconds)
 {
-    // The line takes corners the way a foot would.
-    drawn += 0.55f * (valueAt (pedal) - drawn);
-    if (std::abs (drawn - valueAt (pedal)) < 0.002f)
-        drawn = valueAt (pedal);
-    const bool flat = juce::approximatelyEqual (line.front(), drawn) && std::all_of (line.begin(), line.end(), [this] (float v) { return juce::approximatelyEqual (v, line.front()); });
-    line.push_back (drawn);
-    line.pop_front();
-    if (! flat)
+    line.advance (seconds, pedal);
+    if (! line.still())
         repaint();
+}
+
+float Pedal::trailSpeed() const { return (thumb().x - lineLeft) / (float) Trail::length; }
+
+juce::Path Pedal::trail() const
+{
+    // The pen is late, and is drawn that much to the left, so that the line shows when you did what. The square covers the
+    // piece in between. Each piece is a curve that depends on its own two ends only.
+    const auto at = thumb();
+    const float speed = trailSpeed(), up = heightOf (valueAt (0.0f)), down = heightOf (valueAt (1.0f));
+    const auto points = line.points();
+    juce::Path path;
+    const auto piece = [&path] (juce::Point<float> a, float slopeA, juce::Point<float> b, float slopeB)
+    {
+        const float third = (b.x - a.x) / 3.0f;
+        juce::Point<float> c { a.x + third, a.y + slopeA * third }, d { b.x - third, b.y - slopeB * third };
+        if (b.x <= lineLeft)
+            return;
+        if (a.x < lineLeft)
+        {
+            // The paper ends within this piece. Keep the right-hand part of the same curve.
+            const float cut = (lineLeft - a.x) / (b.x - a.x);
+            const auto ab = a + (c - a) * cut, bc = c + (d - c) * cut, cd = d + (b - d) * cut, abc = ab + (bc - ab) * cut, bcd = bc + (cd - bc) * cut;
+            a = abc + (bcd - abc) * cut;
+            c = bcd;
+            d = cd;
+        }
+        if (path.isEmpty())
+            path.startNewSubPath (a);
+        path.cubicTo (c, d, b);
+    };
+    const auto placeOf = [&] (const Trail::Point& p) { return juce::Point<float> { at.x - speed * (float) (p.age + Trail::late), up + (down - up) * p.place }; };
+    const float slope = (down - up) / speed;
+    for (size_t k = 0; k + 1 < points.size(); ++k)
+        piece (placeOf (points[k]), slope * points[k].slope, placeOf (points[k + 1]), slope * points[k + 1].slope);
+    const auto pen = placeOf (points.back());
+    piece (pen, slope * points.back().slope, at, (at.y - pen.y) / (at.x - pen.x));
+    return path;
 }
 
 void Pedal::paint (juce::Graphics& g)
@@ -331,35 +403,8 @@ void Pedal::paint (juce::Graphics& g)
         label (intervalName (setting().toeDown), down);
     }
 
-    // One smooth line, drawn by the pedal. Corners are rounded off, less so near the square,
-    // where the line has to meet it.
-    constexpr int every = 4, rounding = 9, newest = length - 1;
-    const auto smooth = [this] (int i)
-    {
-        const int reach = juce::jmin (rounding, newest - i);
-        float sum = 0.0f, weight = 0.0f;
-        for (int d = -reach; d <= reach; ++d)
-        {
-            const float k = 0.5f + 0.5f * std::cos (juce::MathConstants<float>::pi * (float) d / (float) (reach + 1));
-            sum += k * line[(size_t) juce::jmax (0, i + d)];
-            weight += k;
-        }
-        return sum / weight;
-    };
-    std::vector<juce::Point<float>> p;
-    const float step = (at.x - lineLeft) / (float) newest;
-    for (int i = 0; i < newest; i += every)
-        p.push_back ({ lineLeft + step * (float) i, heightOf (smooth (i)) });
-    p.push_back ({ at.x, at.y });
-    juce::Path path;
-    path.startNewSubPath (p[0]);
-    for (size_t k = 0; k + 1 < p.size(); ++k)
-    {
-        const auto before = p[k == 0 ? 0 : k - 1], after = p[juce::jmin (p.size() - 1, k + 2)];
-        path.cubicTo (p[k] + (p[k + 1] - before) / 6.0f, p[k + 1] - (after - p[k]) / 6.0f, p[k + 1]);
-    }
     g.setColour (bypassed ? rule : black);
-    g.strokePath (path, juce::PathStrokeType (2.5f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+    g.strokePath (trail(), juce::PathStrokeType (2.5f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
 
     const float grow = isMouseOverOrDragging() ? 2.0f : 0.0f;
     g.setColour (bypassed ? grey : black);
@@ -494,7 +539,7 @@ Panel::Panel (Processor& p)
       {
           const bool isStudio = v > 0.5f;
           if (studio.getToggleState() != isStudio)
-              noteTicks = 800;     // 20 seconds
+              noteFor = 20.0;
           markTiming (isStudio);
       }),
       tips (this, 600)
@@ -535,11 +580,12 @@ Panel::Panel (Processor& p)
     bypass.setClickingTogglesState (true);
     bypassAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (p.parameters(), ids::bypass, bypass);
     timing.sendInitialUpdate();
-    noteTicks = 0;
+    noteFor = 0.0;
     if (processor.cameFromLive.exchange (false))
-        olderTicks = 1200;
+        olderFor = 30.0;
 
     refresh();
+    screen = { this, [this] (double now) { frame (now); } };
     startTimerHz (40);
 }
 
@@ -555,25 +601,44 @@ void Panel::markTiming (bool isStudio)
     studio.setToggleState (isStudio, juce::dontSendNotification);
 }
 
-void Panel::refresh()
+void Panel::frame (double now)
+{
+    // Move the line once for each picture that the screen shows, and as far as the time that has passed. Sixty a second will do.
+    missed = 0;
+    if (shown > 0.0 && now - shown < 0.012)
+        return;
+    if (shown > 0.0)
+        refresh (now - shown);
+    shown = now;
+}
+
+void Panel::timerCallback()
+{
+    // Only if the screen has stopped asking for pictures.
+    if (++missed > 4)
+    {
+        shown = 0.0;
+        refresh();
+    }
+}
+
+void Panel::refresh (double seconds)
 {
     const float onRamp = processor.positionOnRamp();
     const bool automated = processor.isPedalAutomated();
     pedal.follow (automated && onRamp >= 0.0f ? onRamp : processor.parameters().getRawParameterValue (ids::pedal)->load());
-    pedal.tick();
+    pedal.tick (seconds);
     const bool off = bypass.getToggleState();
     pedal.setBypassed (off);
-    if (noteTicks > 0)
-        --noteTicks;
-    if (olderTicks > 0)
-        --olderTicks;
+    noteFor = juce::jmax (0.0, noteFor - seconds);
+    olderFor = juce::jmax (0.0, olderFor - seconds);
     juce::String message;
     bool matters = true;
-    if (noteTicks > 0)
+    if (noteFor > 0.0)
         message = "Now stop and start playback once";
     else if (off)
         message = "Bypassed";
-    else if (olderTicks > 0 && studio.getToggleState())
+    else if (olderFor > 0.0 && studio.getToggleState())
         message = "Now in Studio. To play live, press Live";
     else if (live.getToggleState() && automated)
         message = "Drawn bends are late in Live. Use Studio";
