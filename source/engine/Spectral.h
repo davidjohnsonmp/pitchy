@@ -13,6 +13,7 @@
 #pragma once
 
 #include "Attacks.h"
+#include "Cycles.h"
 #include "Focus.h"
 #include "History.h"
 #include "Lens.h"
@@ -45,14 +46,15 @@ public:
 private:
     void advance (const History&, const Attacks&, int64_t now, int64_t need, const float* speed, int known) noexcept;
     void startNote (const History&, const Attacks&, int64_t now, int64_t pick, double at, float speed) noexcept;
-    void playFrom (const History&, int64_t now, int64_t from, double at, int length) noexcept;
+    void playFrom (const History&, int64_t now, double from, double at, int length) noexcept;
     void copyNote (const History&, int64_t now) noexcept;
     bool playOn (int64_t now, int64_t need, int64_t pick, const float* speed, int known) noexcept;
+    bool keepUp (const History&, int64_t now, int64_t need, float speed) noexcept;
     double dueAt (int64_t pick, int64_t now, const float* speed, int known) const noexcept;
     void endEarly() noexcept;
     double clockAt (int64_t place, int64_t now, const float* speed, int known) const noexcept;
     void addFrame (const History&, int64_t centre, int64_t end, float speed) noexcept;
-    void view (const History&, const Lens&, int64_t centre, int64_t end, Spectrum&) noexcept;
+    void view (const History&, const Lens&, int through, int64_t centre, int64_t end, Spectrum&) noexcept;
     void turn (const Lens&, const Lens& older) noexcept;
     float loudness (const History&, const Lens&, int64_t centre) const noexcept;
     void settle (int64_t upTo) noexcept;
@@ -61,9 +63,10 @@ private:
     int backFor (const Lens&, float speed) const noexcept;
     double holdFor (float speed) const noexcept;
     int liveTail() const noexcept { return (int) (0.002 * rate); }
+    int liveLeast (float speed) const noexcept { return Sinc::reach (speed) + 2 + softness() + scaled (44); }
     int scaled (int samples) const noexcept { return (int) (samples * rate / 48000.0 + 0.5); }   // at 48 kHz, the number itself
     int softness() const noexcept { return scaled (studio ? 96 : 40); }
-    void lookAgain (int64_t now) noexcept;
+    void aim (const History&, int64_t pick, int64_t now) noexcept;
     void sweep (int64_t howMany) noexcept;
     int64_t noteStart() const noexcept { return opening == Attacks::none ? opening : opening + pickNoise; }
     const Lens& lens() const noexcept { return lenses[(size_t) focus.now()]; }
@@ -78,8 +81,14 @@ private:
 
     Lenses lenses;
     Focus focus;
+    Cycles cycles;
     int look = Lens::studioLook;
     const Lens* last = nullptr;     // the one the frame before was seen through
+    int lastLook = Lens::studioLook;
+    Cycles::Match tone;             // Live: the cycle of what is ringing
+    bool single = false;            // whether that is one note on its own
+    int agreed = 0;                 // and how many times in a row it has seemed so, or, less than 0, hasn't
+    int64_t toneNext = 0;           // and when to go over it again
 
     Spectrum now2, now1, previous, next;
     std::vector<float> power, workRe, workIm;
@@ -98,6 +107,12 @@ private:
 
     // The recording as it is: from where it is played, and where that is in the stretched sound.
     int64_t note = Attacks::none, noteAt = 0, copied = 0, copyEnd = 0;
+    std::array<float, 8> between {};    // how to read it between two samples
+    bool offGrid = false;               // whether that is needed
+    double part = 0.0;                  // how far between
+    double cycle = 0.0;                 // Live: that of the last note, or 0 if it was a chord
+    int64_t pending = Attacks::none;    // Live: a pick that has been heard, but isn't due yet
+    static constexpr float closeEnough = 0.9f;
     int64_t opening = Attacks::none;    // the pick of the note, which the frames don't look back past
     int64_t heard = Attacks::none;      // a pick up to here belongs to the same attack
     int tail = 0;                       // how long the recording takes to fade once it has ended

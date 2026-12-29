@@ -33,6 +33,7 @@ public:
         inUseSince = pick;
     }
     int now() const noexcept { return inUse; }
+    int shortestAllowed() const noexcept { return shortest; }
     int64_t since() const noexcept { return inUseSince; }   // the pick of the note it was chosen for
 
 private:

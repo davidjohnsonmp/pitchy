@@ -110,7 +110,8 @@ void Focus::listen (const History& h, const Attacks& attacks, const Lenses& lens
         else
         {
             const int apart = apartFor (lens, judged);
-            coming[(size_t) lensNext] = cost (h, lens, Lens::longestLiveLook, centre - lens.ahead[Lens::longestLiveLook] - std::min (lens.size / 4, longest / 8) / 2 - 1,
+            const int look = Lens::usual[lensNext];
+            coming[(size_t) lensNext] = cost (h, lens, look, centre - lens.ahead[(size_t) look] - std::min (lens.size / 4, longest / 8) / 2 - 1,
                                               apart, pick == Attacks::none ? pick : pick + ms (8.0), INT64_MAX / 4);
         }
     }

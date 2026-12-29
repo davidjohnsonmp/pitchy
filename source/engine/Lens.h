@@ -34,9 +34,17 @@ class Lens
 public:
     static constexpr int count = 5;
 
-    // How far past its centre a window reaches. Live starts with a short look ahead and lengthens it
-    // while the strings ring on: looks 0 to 3. Studio has time for the last, which is even-sided.
-    static constexpr int looks = 5, studioLook = looks - 1, longestLiveLook = looks - 2;
+    // How far past its centre a window reaches. That is most of what Live has to wait for, so it has a choice of
+    // eight for each lens. Studio has time for the last one, which is even-sided.
+    static constexpr int liveLooks = 8, looks = liveLooks + 1, studioLook = liveLooks;
+    static constexpr int aheads[count][liveLooks] = {   // in samples, at 48 kHz
+        { 64, 80, 96, 112, 128, 144, 160, 192 },
+        { 160, 176, 192, 208, 224, 256, 288, 320 },
+        { 256, 288, 320, 352, 384, 416, 448, 512 },
+        { 512, 576, 640, 704, 768, 832, 896, 1024 },
+        { 512, 576, 640, 704, 768, 832, 896, 1024 },
+    };
+    static constexpr int usual[count] = { 7, 5, 4, 0, 7 };      // as far as Live looks where it hears no single note
 
     // Long enough to tell apart the lowest notes of a chord, which are some 25 Hz from each other.
     static int longest (double sampleRate) noexcept
@@ -54,11 +62,9 @@ public:
         bins = size / 2 + 1;
         fft.prepare (size);
         constexpr double pi = 3.14159265358979323846;
-        constexpr int soonest[count] = { 96, 96, 128, 256, 512 }, latest[count] = { 192, 256, 384, 512, 1024 };   // at 48 kHz
         for (int i = 0; i < looks; ++i)
         {
-            const int after = i == studioLook ? std::min (size / 2, longestSize / 4)
-                                              : (soonest[index] + (latest[index] - soonest[index]) * i / longestLiveLook) * (longestSize / 8192);
+            const int after = i == studioLook ? std::min (size / 2, longestSize / 4) : aheads[index][i] * (longestSize / 8192);
             const int before = size - after;
             ahead[(size_t) i] = after;
             auto& w = shape[(size_t) i];
