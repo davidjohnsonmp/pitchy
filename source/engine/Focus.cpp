@@ -6,8 +6,10 @@ namespace pitchy
 {
 namespace
 {
-// Being a size too short does more harm than being a size too long.
-constexpr float shortPenalty[Lens::count] = { 2.0736f, 1.728f, 1.44f, 1.2f, 1.0f };
+// Being a size too short does more harm than being a size too long. Two notes that ring together show it late: it takes
+// a long lens a tenth of a second to fill. Live would have to wait for that, so it doesn't lean that way as much.
+constexpr float shortPenalty[Lens::count] = { 6.5536f, 4.096f, 2.56f, 1.6f, 1.0f };
+constexpr float shortPenaltyLive[Lens::count] = { 2.0736f, 1.728f, 1.44f, 1.2f, 1.0f };
 constexpr float floorCost = 0.003f;
 } // namespace
 
@@ -209,7 +211,7 @@ int Focus::chooseLive (int64_t pick) const noexcept
     float least = 1.0e9f;
     for (int s = shortest; s < Lens::count; ++s)
     {
-        const float score = shortPenalty[s] * (1.0f + 2.5f * (float) std::abs (s - inUse)) * (sum[(size_t) s] / (float) heard + floorCost);
+        const float score = shortPenaltyLive[s] * (1.0f + 2.5f * (float) std::abs (s - inUse)) * (sum[(size_t) s] / (float) heard + floorCost);
         if (score < least)
         {
             least = score;

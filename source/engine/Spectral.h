@@ -53,7 +53,7 @@ private:
     double dueAt (int64_t pick, int64_t now, const float* speed, int known) const noexcept;
     void endEarly() noexcept;
     double clockAt (int64_t place, int64_t now, const float* speed, int known) const noexcept;
-    void addFrame (const History&, int64_t centre, int64_t end, float speed) noexcept;
+    void addFrame (const History&, const Attacks&, int64_t now, int64_t centre, int64_t end, float speed) noexcept;
     void view (const History&, const Lens&, int through, int64_t centre, int64_t end, Spectrum&) noexcept;
     void turn (const Lens&, const Lens& older) noexcept;
     float loudness (const History&, const Lens&, int64_t centre) const noexcept;
@@ -67,6 +67,8 @@ private:
     int scaled (int samples) const noexcept { return (int) (samples * rate / 48000.0 + 0.5); }   // at 48 kHz, the number itself
     int softness() const noexcept { return scaled (studio ? 96 : 40); }
     void aim (const History&, int64_t pick, int64_t now) noexcept;
+    int lensThen (const History&, const Attacks&, int64_t centre, int64_t pick, int64_t now, float speed) noexcept;
+    int lensFor (double cycle, bool brief) const noexcept;
     void sweep (int64_t howMany) noexcept;
     int64_t noteStart() const noexcept { return opening == Attacks::none ? opening : opening + pickNoise; }
     const Lens& lens() const noexcept { return lenses[(size_t) focus.now()]; }
@@ -85,10 +87,12 @@ private:
     int look = Lens::studioLook;
     const Lens* last = nullptr;     // the one the frame before was seen through
     int lastLook = Lens::studioLook;
-    Cycles::Match tone;             // Live: the cycle of what is ringing
+    Cycles::Match tone;             // the cycle of what is ringing
     bool single = false;            // whether that is one note on its own
     int agreed = 0;                 // and how many times in a row it has seemed so, or, less than 0, hasn't
     int64_t toneNext = 0;           // and when to go over it again
+    int64_t tonePick = Attacks::none;
+    double drift = 0.0;             // Studio: how much a finger is bending it, as a share of its cycle in 4 ms
 
     Spectrum now2, now1, previous, next;
     std::vector<float> power, workRe, workIm;

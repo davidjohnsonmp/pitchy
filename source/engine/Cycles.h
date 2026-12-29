@@ -45,6 +45,40 @@ public:
         return near.fit > best.fit - 0.02f ? near : best;
     }
 
+    // Whether the strings also come round after that long at another time. Those of a chord agree now and then by chance.
+    bool comesRound (const History& h, int64_t at, double by, int64_t first, int64_t newest) const noexcept
+    {
+        const int middle = (int) std::lround (by), n = std::max (closer, middle + middle / 4), slack = 1 + middle / 60;
+        const int64_t end = std::min (newest, at);
+        float best = -1.0f;
+        for (int k = middle - slack; k <= middle + slack; ++k)      // vibrato may have moved it a little
+            if (k > 0 && end - k - n + 1 >= first)
+                best = std::max (best, fitOf (h.mid.from (end - n + 1), h.mid.from (end - k - n + 1), n));
+        return best > 0.9f;
+    }
+
+    // Whether that is the cycle of one string. Two that go together have a common cycle as well, but nothing in them sounds at it.
+    bool isOne (const History& h, int64_t at, double by, int64_t first, int64_t newest) const noexcept
+    {
+        const int thin = h.thin;
+        const int64_t end = std::min (h.newestCoarse (newest), at / thin);
+        const int n = (int) std::min<int64_t> ((int64_t) (3.0 * by) / thin, end - (first + thin - 1) / thin + 1);
+        if ((double) n * thin < 2.0 * by)
+            return false;
+        const float* x = h.coarse.from (end - n + 1);
+        const float turn = (float) (6.28318530718 * thin / by), widen = 6.28318531f / (float) n;
+        float re = 0.0f, im = 0.0f, all = 1.0e-12f;
+        for (int i = 0; i < n; ++i)
+        {
+            const float v = x[i] * (0.5f - 0.5f * std::cos (widen * ((float) i + 0.5f)));
+            re += v * std::cos (turn * (float) i);
+            im += v * std::sin (turn * (float) i);
+            all += v * v;
+        }
+        // For a pure tone, this comes to 1.
+        return (re * re + im * im) * 3.0f / ((float) n * all) > 0.008f;
+    }
+
 private:
     struct Rough
     {
