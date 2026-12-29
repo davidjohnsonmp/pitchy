@@ -42,7 +42,7 @@ The height in the box is the pitch. For a bend upwards, the pedal rests at the b
 
 The bottom of the lane is the pedal at rest, and the top is the pedal fully pressed. **This is also true for bends down:** to bend down, draw the line up. In Pitchy's window, the square then moves down.
 
-**You don't have to hit a note exactly.** With **Exact notes on flat parts** ticked in Pitchy's window, a line that is flat at 6.9 semitones plays 7, and one that is flat at 7.2 does too. What rises or falls stays as you drew it, however slow or quick. Untick the box if you want quarter tones. A new Pitchy starts with the box ticked. In a project from before version 1.2 it is not, so that the project sounds as it did.
+**You don't have to hit a note exactly.** With **Exact notes on flat parts** ticked in Pitchy's window, a line that is flat at 6.9 semitones plays 7, and one that is flat at 7.2 does too. What rises or falls stays as you drew it. Untick the box if you want quarter tones. A new Pitchy starts with the box ticked. In a project from before version 1.2 it is not, so that the project sounds as it did.
 
 **To play the line by hand instead,** click **Read** at the left of the track and choose **Touch**. Press play and drag the square. When you let go, the pedal returns to the line that was there before. **Latch** keeps it where you left it. When you have finished, choose **Read** again.
 
