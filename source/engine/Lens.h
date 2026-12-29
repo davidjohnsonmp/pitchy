@@ -44,7 +44,7 @@ public:
         { 512, 576, 640, 704, 768, 832, 896, 1024 },
         { 512, 576, 640, 704, 768, 832, 896, 1024 },
     };
-    static constexpr int usual[count] = { 7, 5, 4, 0, 7 };      // as far as Live looks where it hears no single note
+    static constexpr int usual[count] = { 7, 5, 4, 0, 5 };      // as far as Live looks where it hears no single note
 
     // Long enough to tell apart the lowest notes of a chord, which are some 25 Hz from each other.
     static int longest (double sampleRate) noexcept

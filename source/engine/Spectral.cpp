@@ -494,9 +494,11 @@ void Spectral::aim (const History& h, int64_t pick, int64_t now, float speed) no
         return;
     }
     focus.use (focus.choose (now, pick), pick);
+    // The longest window makes a chord wait longest. Bent up, it needs that. Bent down or by a little, it hardly gains from it.
     const int64_t since = opening == Attacks::none ? lens().size : now - opening;
+    const int most = focus.now() == Lens::count - 1 && speed < 1.2f ? 1 : Lens::usual[focus.now()];
     look = 0;
-    while (look < Lens::usual[focus.now()] && lens().ahead[(size_t) look + 1] * 2 <= since)
+    while (look < most && lens().ahead[(size_t) look + 1] * 2 <= since)
         ++look;
 }
 
