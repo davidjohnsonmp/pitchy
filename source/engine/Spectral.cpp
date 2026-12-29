@@ -332,7 +332,7 @@ bool Spectral::keepUp (const History& h, int64_t now, int64_t need, float speed)
     const bool dry = beyond < spare + std::max (1.0f, speed), behind = beyond > spare + most;
     if (dry || behind || speed > 1.0f || speed < 0.845f)
     {
-        aim (h, opening, now);
+        aim (h, opening, now, speed);
         const int64_t rung = opening == Attacks::none ? INT64_MAX / 4 : at - opening;
         const bool full = rung > (single ? pickNoise + lens().size * 7 / 10 : (int) (0.012 * rate));
         if (full && ! (waiting && dry))
@@ -423,12 +423,11 @@ void Spectral::view (const History& h, const Lens& l, int through, int64_t centr
     l.transform (workRe.data(), workIm.data(), to.re[0].data(), to.im[0].data(), to.re[1].data(), to.im[1].data());
 }
 
-// The shortest lens that holds enough cycles of a single note: five or so, which tells its partials apart. Any longer, and
-// vibrato runs together in it, most of all low down. `brief` is for when four have to do. It is slow to change its mind.
-int Spectral::lensFor (double cycleNow, bool brief) const noexcept
+// The shortest lens that holds enough cycles of a single note, which are five or so. That tells its partials apart. Any longer,
+// and vibrato runs together in it, most of all low down. It is slow to change its mind.
+int Spectral::lensFor (double cycleNow, const double (&enough)[Lens::count]) const noexcept
 {
-    constexpr double enough[Lens::count] = { 5.2, 5.0, 4.6, 4.4, 0.0 };
-    const auto holds = [&] (int l, double slack) { return (double) lenses[(size_t) l].size > (brief ? 4.1 : enough[(size_t) l]) * slack * cycleNow; };
+    const auto holds = [&] (int l, double slack) { return (double) lenses[(size_t) l].size > enough[(size_t) l] * slack * cycleNow; };
     const int used = focus.now();
     if (holds (used, 0.93) && (used == 0 || ! holds (used - 1, 1.07)))
         return used;
@@ -461,13 +460,14 @@ int Spectral::lensThen (const History& h, const Attacks& attacks, int64_t centre
         drift += 0.3 * (moved - drift);
     }
     // Where the note is stretched far, or a finger bends it, what changes within the lens does the most harm.
-    return single ? lensFor (tone.by, speed > 2.8f || drift > 0.0022) : focus.choose (centre, pick);
+    constexpr double usual[Lens::count] = { 5.2, 5.0, 4.6, 4.4, 0.0 }, brief[Lens::count] = { 4.1, 4.1, 4.1, 4.1, 0.0 };
+    return single ? lensFor (tone.by, speed > 2.8f || drift > 0.0022 ? brief : usual) : focus.choose (centre, pick);
 }
 
 // Live: which lens to look through, and how far ahead. A single note answers both with the length of its cycle: the lens
 // has to hold five of them, and two of them, or less than that low down, are worth waiting for. Where several strings
 // ring, go by what Focus has found out, and wait a little longer once they have rung on for a while.
-void Spectral::aim (const History& h, int64_t pick, int64_t now) noexcept
+void Spectral::aim (const History& h, int64_t pick, int64_t now, float speed) noexcept
 {
     if (now >= toneNext && pending == Attacks::none)
     {
@@ -482,8 +482,10 @@ void Spectral::aim (const History& h, int64_t pick, int64_t now) noexcept
     }
     if (single && focus.shortestAllowed() == 0)
     {
-        const int l = lensFor (tone.by, false);
-        const double one = (double) longest / 8192.0, wanted = std::min (2.0 * tone.by, 213.0 * one + 1.05 * tone.by);
+        constexpr double enough[Lens::count] = { 5.2, 5.2, 5.2, 5.2, 0.0 };
+        const int l = lensFor (tone.by, enough);
+        // Two cycles ahead will do, less for a low note. More than an octave and a half up, that is rough on a high one.
+        const double one = (double) longest / 8192.0, will = std::min (2.0 * tone.by, 213.0 * one + 1.05 * tone.by), wanted = speed > 2.8f ? std::max (will, 192.0 * one) : will;
         const auto off = [&] (int k) { return std::abs (lenses[(size_t) l].ahead[(size_t) k] - wanted); };
         if (l != focus.now() || off (look) > 0.15 * wanted)
             for (look = 0; look < Lens::liveLooks - 1 && off (look + 1) < off (look);)
@@ -538,7 +540,7 @@ void Spectral::advance (const History& h, const Attacks& attacks, int64_t now, i
         if (studio)
             focus.use (lensThen (h, attacks, ringing, opening, now, speed[0]), opening);
         else
-            aim (h, opening, now);
+            aim (h, opening, now, speed[0]);
         last = &lens();
         lastLook = look;
         const int64_t centre = std::min (ringing, now - lookAhead()), pick = attacks.next (heard);
@@ -555,7 +557,7 @@ void Spectral::advance (const History& h, const Attacks& attacks, int64_t now, i
         centre = std::min (now - lookAhead() - (int64_t) hang, (int64_t) std::llround ((double) now + steps - target - hang));
     else
     {
-        aim (h, attacks.last (now), now);
+        aim (h, attacks.last (now), now, thenSpeed);
         // The older lens has to see this frame too, one step earlier.
         centre = now - std::max<int64_t> (lookAhead(), last->ahead[(size_t) lastLook] - (nextCentre - previousCentre)) - (int64_t) hang;
     }

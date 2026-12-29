@@ -66,9 +66,9 @@ private:
     int liveLeast (float speed) const noexcept { return Sinc::reach (speed) + 2 + softness() + scaled (44); }
     int scaled (int samples) const noexcept { return (int) (samples * rate / 48000.0 + 0.5); }   // at 48 kHz, the number itself
     int softness() const noexcept { return scaled (studio ? 96 : 40); }
-    void aim (const History&, int64_t pick, int64_t now) noexcept;
+    void aim (const History&, int64_t pick, int64_t now, float speed) noexcept;
     int lensThen (const History&, const Attacks&, int64_t centre, int64_t pick, int64_t now, float speed) noexcept;
-    int lensFor (double cycle, bool brief) const noexcept;
+    int lensFor (double cycleNow, const double (&enough)[Lens::count]) const noexcept;
     void sweep (int64_t howMany) noexcept;
     int64_t noteStart() const noexcept { return opening == Attacks::none ? opening : opening + pickNoise; }
     const Lens& lens() const noexcept { return lenses[(size_t) focus.now()]; }
