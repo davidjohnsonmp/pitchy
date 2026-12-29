@@ -5,6 +5,7 @@
 #pragma once
 
 #include "Attacks.h"
+#include "ExactNotes.h"
 #include "History.h"
 #include "PedalLine.h"
 #include "Settings.h"
@@ -40,6 +41,7 @@ struct Controls
     float pedal = 0.0f;             // 0 is toe up, 1 is toe down
     bool on = true;
     bool byHand = false;            // the pedal is moved with the mouse, a jerk at a time, rather than by a drawn line
+    bool exact = false;             // where the line is flat, sound the nearest semitone
     const PedalMove* moves = nullptr;   // if there are any, they say it all and `pedal` isn't used
     int moveCount = 0;
     const Switch* switches = nullptr;
@@ -58,6 +60,10 @@ public:
 
     void process (float* const* audio, int count, const Controls&);
 
+    // How well the host has been seen to pass a drawn line on.
+    Told told() const noexcept { return line.told(); }
+    int blockLength() const noexcept { return longestBlock; }   // the longest one so far
+
 private:
     struct Voice
     {
@@ -75,6 +81,9 @@ private:
     bool atRest (const Voice&, int64_t) const noexcept;
     void writeControls (int64_t from, int count, const Controls&);
     void put (int64_t, float pedal) noexcept;
+    float semitonesAt (int64_t t) const noexcept { return semitonesFor (settings[(size_t) choices[t]], positions[t]); }
+    void lean (int64_t, float semitones) noexcept;
+    void leanUpTo (int64_t end, int64_t known, bool exact) noexcept;
 
     double rate = 48000.0;
     int channels = 1, studioDelay = 0;
@@ -83,10 +92,14 @@ private:
 
     // What to do at every moment of the input, so that Studio can line it up with the delayed sound.
     Ring choices, switches, sounds, positions;      // what was asked
+    Ring leans;                                     // semitones to add for an exact note
     Ring speeds, wets, drys;                        // and what that comes to
     PedalLine line;
+    ExactNotes exactNotes;
+    int64_t leant = 0;          // exact notes have been seen to up to here
+    int resting = 0;            // Live: how long the pedal hasn't moved, in samples
     float pedalNow = 0.0f, smooth[2] {}, switching = 0.0f, giving = 0.0f;
-    bool started = false, moving = false, drawing = false;
+    bool started = false, drawing = false;
     int lastBlock = 0, longestBlock = 0;
 
     Voice voices[2];

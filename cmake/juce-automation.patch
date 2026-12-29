@@ -1,5 +1,5 @@
 diff --git a/modules/juce_audio_plugin_client/juce_audio_plugin_client_AU_1.mm b/modules/juce_audio_plugin_client/juce_audio_plugin_client_AU_1.mm
-index 374e623..1963ee1 100644
+index 374e623..796d358 100644
 --- a/modules/juce_audio_plugin_client/juce_audio_plugin_client_AU_1.mm
 +++ b/modules/juce_audio_plugin_client/juce_audio_plugin_client_AU_1.mm
 @@ -87,6 +87,10 @@ JUCE_END_IGNORE_WARNINGS_GCC_LIKE
@@ -13,7 +13,20 @@ index 374e623..1963ee1 100644
  JUCE_BEGIN_IGNORE_WARNINGS_GCC_LIKE ("-Wfour-char-constants")
  constexpr auto pluginIsMidiEffect = JucePlugin_AUMainType == kAudioUnitType_MIDIProcessor;
  JUCE_END_IGNORE_WARNINGS_GCC_LIKE
-@@ -1202,6 +1206,40 @@ public:
+@@ -1185,6 +1189,12 @@ public:
+             {
+                 auto value = inValue / getMaximumParameterValue (param);
+ 
++               #if PITCHY_EXACT_AUTOMATION
++                if (inBufferOffsetInFrames > 0)
++                    if (auto* const exact = dynamic_cast<ExactAutomation*> (juceFilter.get()))
++                        exact->automated (*param, (int) inBufferOffsetInFrames, 0, value, value);
++               #endif
++
+                 if (! approximatelyEqual (value, param->getValue()))
+                 {
+                     inParameterChangedCallback = true;
+@@ -1202,6 +1212,40 @@ public:
      // (Note that this isn't marked 'override' in case older versions of the SDK don't include it)
      bool CanScheduleParameters() const override          { return false; }
  

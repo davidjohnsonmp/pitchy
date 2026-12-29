@@ -563,7 +563,7 @@ int main()
             { "a wide finger bend low down, 1 octave up", solo, 1, still (12.0), -32.0, -17.0 },
             { "a chord, 5th up", chord, 2, still (7.0), -30.0, -21.0 },
             { "a chord, 1 octave down", chord, 7, still (-12.0), -37.0, -33.0 },
-            { "a held note, swept 1 octave up in 60 ms", lead, 1, swoop, -43.0, -19.0 },
+            { "a held note, swept 1 octave up in 60 ms", lead, 1, swoop, -43.0, -21.0 },
         };
         for (const auto& c : cases)
         {
@@ -577,7 +577,17 @@ int main()
                 const auto out = run (take.played, rate, [&] (double t) { return with (c.setting, Sound::classic, timing, (float) (c.bend (t) / end)); }, 64);
                 Engine e;
                 e.prepare (rate, 1);
-                const double worst = timing == Timing::studio ? c.studio : c.live, found = take.artefacts (out, e.latency (timing) / rate, timing == Timing::studio ? 0.0 : 0.040);
+                const double worst = timing == Timing::studio ? c.studio : c.live;
+                double found = take.artefacts (out, e.latency (timing) / rate, timing == Timing::studio ? 0.0 : 0.040);
+                if (timing == Timing::live && &c == std::end (cases) - 1)
+                    for (double early = -0.004; early < 0.0045; early += 0.0005)
+                    {
+                        // In Live, the note comes later than the sweep does. How much later is measured further down, and is no artefact.
+                        Take other;
+                        other.played.resize (take.played.size() - (size_t) (rate * 0.15));
+                        c.notes (other, [&] (double t) { return c.bend (t + early); });
+                        found = std::min (found, other.artefacts (out, 0.0, 0.040));
+                    }
                 check (found < worst, std::string (nameOf (timing)) + ", " + c.name + ": artefacts " + text (-found) + " dB down");
             }
         }
@@ -738,6 +748,121 @@ int main()
             report ("Live, a drawn swoop" + size, lateness (Timing::live, block, 2880, Host::plain), 0.0, length + 6.0);
             report ("Live, a swoop sent as a line" + size, lateness (Timing::live, block, 2880, Host::sends), 0.0, 4.0);
             report ("Live, a jump sent to the sample" + size, lateness (Timing::live, block, 0, Host::sends), 0.0, 6.0);
+            report ("Live, a jump the block was cut for" + size, lateness (Timing::live, block, 0, Host::cuts), 0.0, 6.0);
+        }
+
+        // A part from Logic, drawn with a mouse: notes that aren't quite on the note, and jumps and quick swoops between them.
+        // One of the jumps falls on the edge of a block, where nothing gives it away.
+        {
+            struct Point { int at; double semitones; };
+            std::vector<Point> points;
+            double height = 0.1;
+            const double notes[] = { 6.9, 4.2, 11.8, 9.1, 0.2, 7.1, 2.8, 12.0, 4.9, 0.1 };
+            for (int i = 0; i < 10; ++i)
+            {
+                const int start = i == 3 ? 40 * 1024 : 9000 + 11 * i + i * 10000;
+                points.push_back ({ start, height });
+                height = notes[i];
+                points.push_back ({ i % 2 == 1 ? start : start + 1344, height });    // 28 ms
+            }
+            const auto line = [&] (int i, bool exactly)
+            {
+                size_t k = 0;
+                while (k < points.size() && points[k].at <= i)
+                    ++k;
+                const auto noteOf = [&] (size_t n) { return exactly ? std::round (points[n].semitones) : points[n].semitones; };
+                return k == 0 ? noteOf (0) : (k == points.size() ? noteOf (k - 1) : noteOf (k - 1) + (noteOf (k) - noteOf (k - 1)) * (i - points[k - 1].at) / (double) (points[k].at - points[k - 1].at));
+            };
+            Audio longer ((size_t) 115000);
+            for (size_t i = 0; i < longer.size(); ++i)
+                longer[i] = 0.2f * (float) std::sin (2.0 * pi * 440.0 * (double) i / rate);
+            for (const auto timing : timings)
+                for (const int block : { 64, 512, 1024 })
+                    for (const bool exact : { false, true })
+                    {
+                        const auto out = play (longer, rate, block, [&] (int first, int& count)
+                        {
+                            for (const auto& p : points)
+                                if (p.at > first && p.at < first + count)
+                                    count = p.at - first;
+                            auto c = with (1, Sound::classic, timing, (float) (line (first, false) / 12.0));
+                            c.exact = exact;
+                            return c;
+                        });
+                        Engine e;
+                        e.prepare (rate, 1);
+                        const double delay = e.latency (timing) / rate;
+                        double jump = 0.0, swoop = 0.0, off = 0.0;
+                        for (size_t k = 0; k + 1 < points.size(); k += 2)
+                        {
+                            const auto a = points[k], b = points[k + 1];
+                            const double middle = 0.5 * (a.at + b.at) / rate, from = line (a.at - 1, exact), to = line (b.at, exact);
+                            const double late = 1000.0 * (timeOf (out, rate, middle + delay - 0.014, 0.5 * (from + to), to > from) - middle - delay);
+                            (a.at == b.at ? jump : swoop) = std::max (a.at == b.at ? jump : swoop, std::abs (late));
+                            // From 40 ms into the note to 10 ms before its end.
+                            const double start = b.at / rate + 0.04 + delay, end = (k + 2 < points.size() ? points[k + 2].at : b.at + 9000) / rate - 0.01 + delay, hz = 440.0 * std::exp2 (to / 12.0);
+                            off = std::max (off, 1200.0 * std::abs (std::log2 (peakNear (out, rate, hz, start, end) / hz)));
+                        }
+                        const bool studio = timing == Timing::studio;
+                        check (jump < (studio ? 1.0 : 6.0) && swoop < (studio ? 1.0 : 1000.0 * block / rate + 6.0) && off <= 2.0,
+                               std::string (nameOf (timing)) + ", a part drawn with a mouse" + (exact ? ", with exact notes" : "") + ", blocks of " + std::to_string (block) + ": jumps within " + text (jump) + " ms, swoops within "
+                                   + text (swoop) + " ms, notes within " + text (off, 0) + " cents");
+                    }
+        }
+
+        // With exact notes, a slow bend is still a bend, and so is what a foot does.
+        for (const auto timing : timings)
+        {
+            Audio longer ((size_t) (rate * 3.2));
+            for (size_t i = 0; i < longer.size(); ++i)
+                longer[i] = 0.2f * (float) std::sin (2.0 * pi * 440.0 * (double) i / rate);
+            const auto slow = [] (double t) { return std::clamp ((t - 0.5) / 2.0, 0.0, 1.0) * 2.0; };                 // two semitones in 2 s
+            const auto foot = [&] (double t) { return std::floor (slow (t) * 127.0 / 12.0) * 12.0 / 127.0; };         // the same from a controller, in steps
+            for (const bool steps : { false, true })
+            {
+                const auto out = run (longer, rate, [&] (double t) { auto c = with (1, Sound::classic, timing, (float) ((steps ? foot (t) : slow (t)) / 12.0)); c.exact = true; return c; }, 512);
+                Engine e;
+                e.prepare (rate, 1);
+                double worst = 0.0;
+                for (const double t : { 0.8, 1.0, 1.25, 1.4, 1.6, 2.0, 2.3 })
+                {
+                    const double hz = 440.0 * std::exp2 (slow (t) / 12.0), at = t + e.latency (timing) / rate;
+                    worst = std::max (worst, 1200.0 * std::abs (std::log2 (peakNear (out, rate, hz, at - 0.05, at + 0.05) / hz)));
+                }
+                check (worst < 12.0, std::string (nameOf (timing)) + ", with exact notes, a slow bend" + (steps ? " from a foot" : "") + ": within " + text (worst, 0) + " cents of where it is");
+            }
+        }
+
+        // What the host lets on. It takes a few turns to be sure, and a cycle that starts over isn't one.
+        {
+            const auto toldBy = [&] (Host host, bool turns)
+            {
+                Engine e;
+                e.prepare (rate, 1);
+                Audio some (1024);
+                float* part[1] = { some.data() };
+                for (int i = 0; i < 40; ++i)
+                {
+                    const float before = turns && (i / 4) % 2 ? 0.6f : 0.0f, after = turns && ((i + 1) / 4) % 2 ? 0.6f : 0.0f;
+                    auto c = with (1, Sound::classic, Timing::studio, before);
+                    if (host == Host::cuts && after != before)
+                    {
+                        e.process (part, 300, c);
+                        c.pedal = after;
+                        e.process (part, 724, c);
+                    }
+                    else if (! turns && i == 20)
+                    {
+                        e.process (part, 300, c);
+                        c.pedal = 0.3f;
+                        e.process (part, 1024, c);
+                    }
+                    else
+                        e.process (part, 1024, c);
+                }
+                return e.told();
+            };
+            check (toldBy (Host::plain, true) == Told::onceABlock && toldBy (Host::cuts, true) == Told::exactly && toldBy (Host::plain, false) == Told::unknown, "it can tell how well the host passes the line on");
         }
 
         // Up and straight back down, with the turn somewhere inside a block. Where, is down to luck, so try a few.

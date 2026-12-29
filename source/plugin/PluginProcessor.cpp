@@ -13,6 +13,12 @@ juce::String describePedal (int index, float position)
     return sign + juce::String (std::abs (semitones), 1) + " semitones";
 }
 
+float exactPedal (int index, float position)
+{
+    const auto& s = pitchy::settings[(size_t) juce::jlimit (0, pitchy::settingCount - 1, index)];
+    return s.group == pitchy::Group::detune ? position : juce::jlimit (0.0f, 1.0f, (std::round (pitchy::semitonesFor (s, position)) - s.toeUp) / (s.toeDown - s.toeUp));
+}
+
 float parsePedal (int index, const juce::String& text, float otherwise)
 {
     const auto& s = pitchy::settings[(size_t) juce::jlimit (0, pitchy::settingCount - 1, index)];
@@ -45,6 +51,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout Processor::createLayout()
     // Changing this changes the delay, which Logic only takes in when playback starts. Not one to automate.
     layout.add (std::make_unique<AudioParameterChoice> (ParameterID { ids::timing, 1 }, "Timing", StringArray { "Live", "Studio" }, 1, AudioParameterChoiceAttributes().withAutomatable (false)));
     layout.add (std::make_unique<AudioParameterBool> (ParameterID { ids::bypass, 1 }, "Bypass", false));
+    layout.add (std::make_unique<AudioParameterBool> (ParameterID { ids::exact, 2 }, "Exact notes", true, AudioParameterBoolAttributes().withAutomatable (false)));
     return layout;
 }
 
@@ -59,6 +66,7 @@ Processor::Processor()
     sound = state.getRawParameterValue (ids::sound);
     timing = state.getRawParameterValue (ids::timing);
     bypass = state.getRawParameterValue (ids::bypass);
+    exact = state.getRawParameterValue (ids::exact);
     bypassParameter = dynamic_cast<juce::AudioParameterBool*> (state.getParameter (ids::bypass));
     automatable = { state.getParameter (ids::pedal), state.getParameter (ids::setting), state.getParameter (ids::sound), state.getParameter (ids::bypass) };
     state.addParameterListener (ids::setting, this);
@@ -217,6 +225,7 @@ void Processor::render (juce::AudioBuffer<float>& buffer, bool forceBypass)
     c.pedal = juce::jlimit (0.0f, 1.0f, pedal->load (std::memory_order_relaxed));
     c.on = bypass->load (std::memory_order_relaxed) < 0.5f;
     c.byHand = movedByHand.load (std::memory_order_relaxed);
+    c.exact = isExact();
     addEvents (c, total);
     if (forceBypass)
     {
@@ -229,6 +238,8 @@ void Processor::render (juce::AudioBuffer<float>& buffer, bool forceBypass)
 
     float* pointers[2] = { buffer.getWritePointer (0), channels > 1 ? buffer.getWritePointer (1) : nullptr };
     engine.process (pointers, total, c);
+    told.store (engine.told(), std::memory_order_relaxed);
+    longest.store (engine.blockLength(), std::memory_order_relaxed);
 }
 
 void Processor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer&) { render (buffer, false); }
@@ -237,8 +248,10 @@ void Processor::processBlockBypassed (juce::AudioBuffer<float>& buffer, juce::Mi
 void Processor::getStateInformation (juce::MemoryBlock& destination)
 {
     auto tree = state.copyState();
-    tree.setProperty ("version", 2, nullptr);
+    tree.setProperty ("version", 3, nullptr);
     tree.setProperty ("windowScale", windowScale.load(), nullptr);
+    tree.setProperty ("byHand", movedByHand.load(), nullptr);
+    tree.setProperty ("notesClosed", notesClosed.load(), nullptr);
     if (const auto xml = tree.createXml())
         copyXmlToBinary (*xml, destination);
 }
@@ -248,8 +261,9 @@ void Processor::setStateInformation (const void* data, int size)
     const auto xml = getXmlFromBinary (data, size);
     if (xml == nullptr || ! xml->hasTagName (state.state.getType()))
         return;
-    const auto tree = juce::ValueTree::fromXml (*xml);
+    auto tree = juce::ValueTree::fromXml (*xml);
     windowScale = juce::jlimit (0.9f, 2.0f, (float) tree.getProperty ("windowScale", 1.0f));
+    notesClosed = tree.getProperty ("notesClosed", 0);
     // Version 1.0 started out in Live, where a drawn bend can't be on time, and saved no version number.
     if (! tree.hasProperty ("version"))
     {
@@ -257,7 +271,11 @@ void Processor::setStateInformation (const void* data, int size)
         cameFromLive = timing.isValid() && (float) timing.getProperty ("value") < 0.5f;
         timing.setProperty ("value", 1.0f, nullptr);
     }
+    // What was drawn by ear before there were exact notes stays as it was.
+    if (! tree.getChildWithProperty ("id", ids::exact).isValid())
+        tree.appendChild ({ "PARAM", { { "id", ids::exact }, { "value", 0.0f } } }, nullptr);
     state.replaceState (tree);
+    movedByHand = tree.getProperty ("byHand", false);
 }
 
 juce::AudioProcessorEditor* Processor::createEditor() { return new Editor (*this); }

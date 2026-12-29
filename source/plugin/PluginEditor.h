@@ -23,6 +23,7 @@ public:
     Look();
     void drawButtonBackground (juce::Graphics&, juce::Button&, const juce::Colour&, bool, bool) override;
     void drawButtonText (juce::Graphics&, juce::TextButton&, bool, bool) override;
+    void drawToggleButton (juce::Graphics&, juce::ToggleButton&, bool, bool) override;
     void fillTextEditorBackground (juce::Graphics&, int, int, juce::TextEditor&) override;
     void drawTextEditorOutline (juce::Graphics&, int, int, juce::TextEditor&) override {}
     juce::Rectangle<int> getTooltipBounds (const juce::String&, juce::Point<int>, juce::Rectangle<int>) override;
@@ -60,6 +61,29 @@ private:
     int first;
     juce::OwnedArray<Row> rows;
     juce::ParameterAttachment attachment;
+};
+
+// A black band with something you ought to know, perhaps a button that sees to it, and a cross to close it.
+class Notice final : public juce::Component
+{
+public:
+    Notice();
+    void say (const juce::String& words, const juce::String& button);   // it goes away when there is nothing to say
+    const juce::String& words() const noexcept { return text; }
+    void paint (juce::Graphics&) override;
+    void resized() override;
+
+    std::function<void()> onButton, onClose;
+
+private:
+    struct Cross final : public juce::Button
+    {
+        Cross() : juce::Button ("Close") {}
+        void paintButton (juce::Graphics&, bool over, bool down) override;
+    };
+    juce::String text;
+    juce::TextButton button;
+    Cross cross;
 };
 
 // What the pen has drawn. It follows the pedal and takes corners the way a foot would. What is on the paper stays as
@@ -105,6 +129,7 @@ public:
     void follow (float position) { if (! juce::approximatelyEqual (pedal, position)) { pedal = position; repaint(); } }
     void setBypassed (bool b) { if (bypassed != b) { bypassed = b; repaint(); } }
     void setMessage (const juce::String& m) { if (message != m) { message = m; repaint(); } }
+    void setExact (bool b) { if (exact != b) { exact = b; repaint(); } }
     const juce::String& note() const noexcept { return message; }
 
     void paint (juce::Graphics&) override;
@@ -123,6 +148,7 @@ public:
     void startTyping();
     juce::TextEditor* typing() const noexcept { return entry.get(); }
     float position() const noexcept { return pedal; }
+    float sounding() const { return exact && rested > 0.05 ? exactPedal (index, pedal) : pedal; }   // on the nearest semitone if that is what you hear
     juce::Point<float> thumb() const;
     juce::Path trail() const;               // the line, as it is drawn
     float trailSpeed() const;               // how fast it slides, in points a second
@@ -138,7 +164,9 @@ private:
     juce::ParameterAttachment pedalAttachment, settingAttachment;
     float pedal = 0.0f, dragFrom = 0.0f;
     int index = 1;
-    bool dragging = false, bypassed = false;
+    bool dragging = false, bypassed = false, exact = false;
+    double rested = 1.0;            // how long it hasn't moved, in seconds
+    float lastPedal = 0.0f;
     juce::String message;
     Trail line;
     std::unique_ptr<juce::TextEditor> entry;
@@ -155,20 +183,28 @@ public:
     void resized() override;
     void refresh (double seconds = 0.025);  // since the last time
     Pedal& treadle() noexcept { return pedal; }
+    Notice& band() noexcept { return notice; }
 
 private:
     void timerCallback() override;
     void frame (double now);
     void markTiming (bool isStudio);
+    void useStudio();
+    void warn (bool automated, double seconds);
 
     Processor& processor;
     juce::SharedResourcePointer<Faces> faces;
     Look look;
     Choices bend, harmony, detune, sound;
     Pedal pedal;
+    Notice notice;
+    juce::ToggleButton exactNotes { "Exact notes on flat parts" };
     juce::TextButton live { "Live" }, studio { "Studio" }, bypass { "Bypass" };
     juce::ParameterAttachment timing;
-    std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> bypassAttachment;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> bypassAttachment, exactAttachment;
+    enum Warning { none = 0, lateInLive = 1, toldRoughly = 2 };     // a bit each, for Processor::notesClosed
+    Warning warning = none;
+    double warnFor = 0.0;                   // seconds left to show it
     double noteFor = 0.0, olderFor = 0.0;   // seconds left to show a message
     double shown = 0.0;                     // when the last picture was made, by the screen's clock
     int missed = 0;

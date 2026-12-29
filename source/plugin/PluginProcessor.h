@@ -17,10 +17,13 @@ inline constexpr auto setting = "setting";
 inline constexpr auto sound = "sound";
 inline constexpr auto timing = "timing";
 inline constexpr auto bypass = "bypass";
+inline constexpr auto exact = "exact";
 } // namespace ids
 
 // The pedal's position in words: "+7.0 semitones", or "58%" for Detune, where it sets a level.
 juce::String describePedal (int setting, float pedal);
+// Where the pedal would be on the nearest whole semitone.
+float exactPedal (int setting, float pedal);
 // And back again. Understands semitones and, with a % sign, the position itself.
 float parsePedal (int setting, const juce::String& text, float otherwise);
 
@@ -67,9 +70,15 @@ public:
     bool isPedalAutomated() const noexcept;
     // Where the pedal is on a ramp that is under way, or less than 0. The parameter is at the ramp's end by then.
     float positionOnRamp() const noexcept { return onRamp.load (std::memory_order_relaxed); }
+    // Where the line is flat, the nearest semitone sounds. What was set by hand in the window sounds as it was set.
+    bool isExact() const noexcept { return exact->load (std::memory_order_relaxed) > 0.5f && ! movedByHand.load (std::memory_order_relaxed); }
+    // How well the host has been seen to pass a drawn line on, and how far apart it says where the line is, in samples.
+    pitchy::Told lineIsTold() const noexcept { return told.load (std::memory_order_relaxed); }
+    int longestBlock() const noexcept { return longest.load (std::memory_order_relaxed); }
 
     std::atomic<float> windowScale { 1.0f };
     std::atomic<bool> cameFromLive { false };   // a project from 1.0 has just been moved to Studio, and nobody has been told
+    std::atomic<int> notesClosed { 0 };         // which of the window's warnings have been read and closed, a bit for each
 
 private:
     juce::AudioProcessorValueTreeState::ParameterLayout createLayout();
@@ -87,6 +96,7 @@ private:
     std::atomic<float>* sound = nullptr;
     std::atomic<float>* timing = nullptr;
     std::atomic<float>* bypass = nullptr;
+    std::atomic<float>* exact = nullptr;
     juce::AudioParameterBool* bypassParameter = nullptr;
 
     pitchy::Engine engine;
@@ -110,6 +120,8 @@ private:
 
     std::atomic<bool> held { false }, movedByHand { false }, playing { false };
     std::atomic<juce::uint32> lastAutomated { 0 };
+    std::atomic<pitchy::Told> told { pitchy::Told::unknown };
+    std::atomic<int> longest { 0 };
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (Processor)
 };

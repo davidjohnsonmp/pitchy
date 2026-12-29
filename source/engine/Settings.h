@@ -51,10 +51,11 @@ struct Move
     float wet, dry;   // gains
 };
 
+inline float semitonesFor (const Setting& s, float pedal) noexcept { return s.toeUp + (s.toeDown - s.toeUp) * pedal; }
 inline Move moveFor (const Setting& s, float pedal) noexcept
 {
     constexpr float half = 0.70710678f;   // two voices as loud together as one alone
-    Move m { s.toeUp + (s.toeDown - s.toeUp) * pedal, 1.0f, 0.0f };
+    Move m { semitonesFor (s, pedal), 1.0f, 0.0f };
     if (s.group == Group::harmony)
         m.wet = m.dry = half;
     else if (s.group == Group::detune)

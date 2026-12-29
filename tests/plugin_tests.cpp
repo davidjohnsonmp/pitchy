@@ -201,12 +201,55 @@ int main (int argc, char** argv)
         Processor q;
         q.setStateInformation (saved.getData(), (int) saved.getSize());
         check (is (q, ids::timing, 0.0f), "a newer one stays in Live if you chose it");
+        check (is (p, ids::exact, 0.0f) && is (q, ids::exact, 0.0f), "and what was drawn by ear stays as it was: no exact notes");
+        open (R"(<Pitchy version="2" windowScale="1.0"><PARAM id="pedal" value="0.575"/><PARAM id="timing" value="0.0"/></Pitchy>)");
+        check (is (p, ids::timing, 0.0f) && is (p, ids::exact, 0.0f), "a project from 1.1 opens as it was, without them too");
+    }
+
+    // Exact notes: for what the host says, and not for what was set by hand in the window.
+    {
+        Processor p;
+        check (is (p, ids::exact, 1.0f), "a new one starts out with exact notes");
+        const auto pitchAt = [] (Processor& q, float position, bool byHand)
+        {
+            q.setPlayConfigDetails (1, 1, 48000.0, 512);
+            q.prepareToPlay (48000.0, 512);
+            auto& pedal = *q.parameters().getParameter (ids::pedal);
+            if (byHand)
+                pedal.beginChangeGesture();
+            pedal.setValueNotifyingHost (position);
+            if (byHand)
+                pedal.endChangeGesture();
+            auto a = tone (1.0, 1, 220.0);
+            run (q, a);
+            return 12.0 * std::log2 (pitchOf (a) / 220.0);
+        };
+        for (const float timing : { 1.0f, 0.0f })
+        {
+            const std::string name = timing > 0.5f ? "Studio" : "Live";
+            set (p, ids::timing, timing);
+            const double drawn = pitchAt (p, 6.8f / 12.0f, false), byHand = pitchAt (p, 6.7f / 12.0f, true);
+            check (std::abs (drawn - 7.0) < 0.01, name + ", drawn at 6.8: " + text (drawn, 2) + " semitones");
+            check (std::abs (byHand - 6.7) < 0.01, name + ", set to 6.7 by hand: " + text (byHand, 2) + " semitones");
+            p.getStateInformation (saved);
+            Processor q;
+            q.setStateInformation (saved.getData(), (int) saved.getSize());
+            auto a = tone (1.0, 1, 220.0);
+            q.setPlayConfigDetails (1, 1, 48000.0, 512);
+            q.prepareToPlay (48000.0, 512);
+            run (q, a);
+            const double again = 12.0 * std::log2 (pitchOf (a) / 220.0);
+            check (std::abs (again - 6.7) < 0.01, "and that is what it is when the project is opened again, " + text (again, 2));
+        }
+        set (p, ids::exact, 0.0f);
+        const double off = pitchAt (p, 6.8f / 12.0f, false);
+        check (std::abs (off - 6.8) < 0.01, "switched off, 6.8 is " + text (off, 2));
     }
 
     // What an Audio Unit host can say about a block: where in it a change falls, and how a ramp runs.
     {
         constexpr int block = 1024, start = 48147, over = 2880;
-        enum class Host { eachBlock, once, steps };
+        enum class Host { eachBlock, once, steps, corners };
         const auto play = [&] (float timing, const char* id, const std::function<void (Processor&, juce::RangedAudioParameter&, int)>& say)
         {
             Processor p;
@@ -233,12 +276,21 @@ int main (int argc, char** argv)
             q.setValueNotifyingHost (to);
         };
         for (const float timing : { 1.0f, 0.0f })
-            for (const auto host : { Host::eachBlock, Host::once, Host::steps })
+            for (const auto host : { Host::eachBlock, Host::once, Host::steps, Host::corners })
             {
                 const auto [out, delay] = play (timing, ids::pedal, [&] (Processor& p, juce::RangedAudioParameter& q, int first)
                 {
                     const int at = start - first;
-                    if (host != Host::steps)
+                    if (host == Host::corners)
+                    {
+                        // Where the line is when the block starts, and after that wherever it turns.
+                        const auto line = [&] (int i) { return (float) juce::jlimit (0.0, 1.0, (double) (i - start) / over); };
+                        q.setValueNotifyingHost (line (first));
+                        for (const int corner : { start, start + over })
+                            if (corner > first && corner < first + block)
+                                send (p, q, corner - first, 0, 0.0f, line (corner));
+                    }
+                    else if (host != Host::steps)
                     {
                         if (at < block && (host == Host::once ? at >= 0 : at + over > 0))
                             send (p, q, at, over, 0.0f, 1.0f);
@@ -251,8 +303,10 @@ int main (int argc, char** argv)
                 double worst = 0.0;
                 for (const double part : { 0.25, 0.5, 0.75 })
                     worst = std::max (worst, 1000.0 * std::abs (timeOf (out, 48000.0, 0.9, 12.0 * part, true) - (start + part * over + delay) / 48000.0));
-                const char* how = host == Host::eachBlock ? "a ramp sent with every block" : (host == Host::once ? "a ramp sent once" : "a ramp sent in steps");
-                check (worst < (timing > 0.5f ? 1.0 : 4.0), std::string (timing > 0.5f ? "Studio, " : "Live, ") + how + ": within " + text (worst) + " ms");
+                const char* names[] = { "a ramp sent with every block", "a ramp sent once", "a ramp sent in steps", "a ramp sent as its two ends" };
+                if (timing < 0.5f && host == Host::corners)
+                    continue;       // Live can't know where the line is going
+                check (worst < (timing > 0.5f ? 1.0 : 4.0), std::string (timing > 0.5f ? "Studio, " : "Live, ") + names[(int) host] + ": within " + text (worst) + " ms");
             }
         for (const auto& [id, to] : { std::pair { ids::bypass, 1.0f }, std::pair { ids::setting, 5.0f } })
         {
@@ -337,13 +391,60 @@ int main (int argc, char** argv)
             run (p, a);
             panel.refresh();
         };
+        auto& band = panel.band();
         moveTo (0.2f);
-        check (pedal.note() == "Pedal 20%", "Studio has nothing to say about a drawn bend");
+        check (pedal.note() == "Pedal 20%" && ! band.isVisible(), "Studio has nothing to say about a drawn bend");
         button (*editor, "Live")->onClick();
         for (int i = 0; i < 810; ++i)
             panel.refresh();
         moveTo (0.3f);
-        check (pedal.note().contains ("Studio"), "Live points to Studio for a drawn bend");
+        check (band.isVisible() && band.words().contains ("late"), "Live warns of a drawn bend");
+        for (int i = 0; i < 200; ++i)
+            panel.refresh();
+        check (band.isVisible(), "for long enough to do something about it");
+        button (*editor, "Use Studio")->onClick();
+        panel.refresh();
+        check (is (p, ids::timing, 1.0f) && button (*editor, "Studio")->getToggleState() && ! band.isVisible() && pedal.note().contains ("playback once"), "and the button in the warning changes to Studio");
+        button (*editor, "Live")->onClick();
+        for (int i = 0; i < 810; ++i)
+            panel.refresh();
+        moveTo (0.35f);
+        check (band.isVisible(), "back in Live, it warns again");
+        button (*editor, "Close")->onClick();
+        moveTo (0.4f);
+        check (! band.isVisible() && pedal.note().contains ("late in Live"), "until it is closed. A small note stays");
+        {
+            p.getStateInformation (saved);
+            Processor q;
+            q.setStateInformation (saved.getData(), (int) saved.getSize());
+            check (q.notesClosed.load() == p.notesClosed.load() && q.notesClosed.load() != 0, "it stays closed when the project is opened again");
+        }
+
+        // Jumps, from a host that says where the pedal is once a block. After a few, it is clear that it does no better.
+        button (*editor, "Studio")->onClick();
+        for (int i = 0; i < 810; ++i)
+            panel.refresh();
+        p.prepareToPlay (48000.0, 512);
+        for (int i = 0; i < 16; ++i)
+        {
+            set (p, ids::pedal, i % 2 == 0 ? 0.0f : 0.5f);
+            auto a = tone (0.032, 2, 220.0);    // three whole blocks
+            run (p, a);
+            panel.refresh();
+        }
+        check (band.isVisible() && band.words().contains ("Sample Accurate"), "Studio says so if the host sends the line in steps");
+        button (*editor, "Close")->onClick();
+        moveTo (0.1f);
+        check (! band.isVisible(), "until that is closed");
+
+        set (p, ids::pedal, 6.9f / 12.0f);
+        for (int i = 0; i < 8; ++i)
+            panel.refresh();
+        check (std::abs (pedal.sounding() - 7.0f / 12.0f) < 0.0001f && pedal.position() < 6.95f / 12.0f, "with exact notes, the window shows what you hear");
+        button (*editor, "Exact notes on flat parts")->setToggleState (false, juce::sendNotificationSync);
+        panel.refresh();
+        check (is (p, ids::exact, 0.0f) && std::abs (pedal.sounding() - 6.9f / 12.0f) < 0.0001f, "and without them");
+        button (*editor, "Live")->onClick();
         p.automated (*p.parameters().getParameter (ids::pedal), 0, 48000, 0.5f, 1.0f);
         moveTo (1.0f);
         check (pedal.position() > 0.5f && pedal.position() < 0.52f, "the square follows a ramp that is under way");
