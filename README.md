@@ -39,7 +39,7 @@ Put it on a guitar track **before** any amp or distortion. Pick a setting, then 
 | **1989** | After descriptions of the first pedals: darker and rougher, wobbly on chords. It colours your own note as well. |
 | **Exact notes on flat parts** | Where a drawn line is flat, you hear the nearest semitone. What rises or falls stays as you drew it, and so does what you set by hand in the window. Projects from before 1.2 open with it off. |
 | **Studio** | For recorded tracks. The cleaner of the two, and on time, because Logic makes up for its delay of 0.1 s. |
-| **Live** | For playing through. With the pedal at rest, Classic and Chords pass your own note on with no added delay; 1989 is 4 ms behind. A bent note follows 3 to 5 ms behind on high single notes, 5 to 12 ms in the middle of the neck, 12 to 25 ms on low strings, and 13 to 30 ms on chords. Drawn bends land late, by up to a buffer, and Pitchy warns you when it meets one. |
+| **Live** | For playing through. With the pedal at rest, Classic and Chords pass your own note on with no added delay; 1989 is 4 ms behind. A bent note follows 3 to 5 ms behind on high single notes, 5 to 12 ms in the middle of the neck, 12 to 25 ms on low strings, and 13 to 30 ms on chords. Drawn bends land late, by up to a buffer and a half: 2 ms with the 64 samples of a track that you play through, 16 ms with 512. Pitchy warns you when that matters. |
 | **Bypass** | The switch. You can automate it. |
 
 Drag anywhere in the box to move the square. Double-click the number to type, use the arrow keys for one semitone (with Shift, a tenth), and Option-click to go back to rest.

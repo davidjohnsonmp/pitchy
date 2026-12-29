@@ -645,7 +645,7 @@ Panel::Panel (Processor& p)
     sound.setRowTooltips ({ "The one to start with. Adapts to what you play, from a fast line to a chord.",
                             "Always listens long enough for a full chord. Fast lines smear a little.",
                             "After descriptions of the first pedals: darker and rougher, wobbly on chords." });
-    live.setTooltip ("For playing through. A bent note follows about 7 ms behind on high notes, 32 ms on low strings and chords. Drawn bends land late.");
+    live.setTooltip ("For playing through. A bent note follows 3 to 5 ms behind on high single notes, and up to 30 ms on low strings and chords. On a track that only plays back, drawn bends land late.");
     studio.setTooltip ("For recorded tracks. The cleaner of the two, and drawn bends land where you drew them, once Logic is set up for it: see the manual. Too slow to play through.");
     bypass.setTooltip ("Switches the pedal off. You can automate this, like stepping on the switch.");
 
@@ -711,9 +711,11 @@ void Panel::timerCallback()
 // What to say about the line that Logic is playing, in the black band. It stays for a while after the line has ended.
 void Panel::warn (bool automated, double seconds)
 {
-    const auto now = ! automated ? none : (live.getToggleState() ? lateInLive : (processor.lineIsTold() == pitchy::Told::onceABlock ? toldRoughly : none));
+    const double late = processor.lateInLive();
+    const auto now = ! automated ? none : (live.getToggleState() ? (late > 5.0 ? lateInLive : none) : (processor.lineIsTold() == pitchy::Told::onceABlock ? toldRoughly : none));
     if (now != none && (processor.notesClosed.load() & (int) now) == 0)
     {
+        latest = warning == now ? juce::jmax (latest, late) : late;
         warning = now;
         warnFor = 12.0;
     }
@@ -721,7 +723,7 @@ void Panel::warn (bool automated, double seconds)
     if (warnFor <= 0.0 || live.getToggleState() != (warning == lateInLive))
         warning = none;
     if (warning == lateInLive)
-        notice.say ("Live plays drawn bends late.", "Live can't know where a line is going, so it follows up to a buffer behind. Studio works 0.1 seconds late, which Logic makes up for, and plays the line where you drew it.", "Use Studio");
+        notice.say ("Live plays this line up to " + juce::String (juce::roundToInt (latest)) + " ms late.", "Live can't know where a line is going, so it follows a buffer behind. Studio works 0.1 seconds late, which Logic makes up for, and plays the line where you drew it.", "Use Studio");
     else if (warning == toldRoughly)
         notice.say ("Exact jumps need Sample Accurate Automation in Logic.", "Choose Logic Pro > Settings > Audio > General, and set it to Volume, Pan, Sends, Plug-in Parameters. Until then, Logic only says where the line is once a buffer.", {});
     else
@@ -752,7 +754,7 @@ void Panel::refresh (double seconds)
         message = "Bypassed";
     else if (olderFor > 0.0 && studio.getToggleState())
         message = "Now in Studio. To play live, press Live";
-    else if (live.getToggleState() && automated && warning == none)
+    else if (live.getToggleState() && automated && warning == none && processor.lateInLive() > 5.0)
         message = "Drawn bends are late in Live. Use Studio";
     else if (pedal.position() <= 0.0f)
     {

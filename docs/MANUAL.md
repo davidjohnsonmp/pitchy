@@ -92,7 +92,7 @@ With the pedal at rest, Classic and Chords pass your own note on with no added d
 
 Your interface and Logic's buffer add their own delay to this.
 
-Move the pedal by hand in Live. Drawn bends land late there, by up to a buffer. When Live meets a drawn line, a black band says so. **Use Studio** in that band changes over: then stop and start playback once.
+You can play through Pitchy while a drawn line moves the pedal. On a track that you play through, Logic works with the small buffer from step 4, and Live follows the line 1 to 3 ms late with 64 samples. On a track that only plays back, buffers are longer and Live follows up to 16 or 32 ms late. A black band then says so. **Use Studio** in that band changes over: then stop and start playback once.
 
 ## 6. If you used Pitchy 1.0
 

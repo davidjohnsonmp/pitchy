@@ -118,7 +118,9 @@ void Processor::prepareToPlay (double sampleRate, int)
     eventCount = 0;
     unfinished = {};
     heardCount = blockCount = shortCount = 0;
-    longest = lastLength = 0;
+    longest = lately = 0;
+    lastLength = half = halfLongest = 0;
+    rate = sampleRate;
     engine.prepare (sampleRate, juce::jlimit (1, 2, getMainBusNumInputChannels()));
     setLatencySamples (engine.latency (timing->load() > 0.5f ? pitchy::Timing::studio : pitchy::Timing::live));
 }
@@ -255,6 +257,12 @@ void Processor::takeDown (const pitchy::Controls& c, int length, double time)
         longest = length;
     else if (length < longest)
         ++shortCount;
+    half += length;
+    halfLongest = juce::jmax (halfLongest, length);
+    if (length > lately || 2 * half > rate)
+        lately = halfLongest;
+    if (2 * half > rate)
+        half = halfLongest = 0;
     if (c.moveCount > 0 || ! juce::approximatelyEqual (c.pedal, lastPedal))
     {
         const auto n = heardCount.load (std::memory_order_relaxed);
@@ -276,7 +284,7 @@ juce::String Processor::automationReport() const
     const auto how = lineIsTold();
     juce::StringArray lines {
         "Pitchy " JucePlugin_VersionString ", what " + juce::String (juce::PluginHostType().getHostDescription()) + " has said about the pedal",
-        juce::String (timing->load() > 0.5f ? "Studio" : "Live") + ", " + juce::String (getSampleRate(), 0) + " Hz, blocks of up to " + juce::String (longest.load()) + " samples; " + juce::String (shortCount.load()) + " of " + juce::String (blockCount.load()) + " are shorter",
+        juce::String (timing->load() > 0.5f ? "Studio" : "Live") + ", " + juce::String (rate.load(), 0) + " Hz, blocks of up to " + juce::String (longest.load()) + " samples; " + juce::String (shortCount.load()) + " of " + juce::String (blockCount.load()) + " are shorter",
         how == pitchy::Told::exactly ? "The line comes to the sample." : (how == pitchy::Told::onceABlock ? "The line comes once a block." : "Not clear yet how the line comes."),
         "seconds    block  before  pedal from  to      sent for a moment in the block"
     };

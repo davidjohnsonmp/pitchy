@@ -8,8 +8,8 @@ Not released yet. The version before it is 1.0: there was no 1.1, and what was m
 
 - **Bends land where they were drawn,** with Studio and Logic's sample-accurate automation. In a test part of jumps and swoops of 28 ms, all of them came within half a millisecond.
 - **Exact notes on flat parts.** Where the line is flat, you hear the nearest semitone: drawn at 6.9, it plays 7. What rises or falls stays as you drew it. A new Pitchy starts with it on. In projects from before, it is off, and there is a box to tick.
-- **A clear warning** if a drawn line meets Live, with a button that changes to Studio. In Studio, there is one if the host only says where the line is once per buffer.
-- **In Live,** a jump is followed at once if the host cuts its buffer there. Everything else is still late, by up to a buffer.
+- **A clear warning** if Live follows a drawn line more than 5 ms late. It says how late, and has a button that changes to Studio. In Studio, there is a warning if the host only says where the line is once per buffer.
+- **In Live,** a jump is followed at once if the host cuts its buffer there, or if it is a wide one. Everything else is late by a buffer or so: 2 ms on a track that you play through with 64 samples, up to 16 or 32 ms on one that plays back.
 - **A report for when it doesn't work:** Option-click the version number in the window. Pitchy copies what the host has said about the pedal, for you to paste.
 
 ### Sound and delay

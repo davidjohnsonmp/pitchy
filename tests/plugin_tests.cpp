@@ -398,7 +398,7 @@ int main (int argc, char** argv)
         for (int i = 0; i < 810; ++i)
             panel.refresh();
         moveTo (0.3f);
-        check (band.isVisible() && band.words().contains ("late"), "Live warns of a drawn bend");
+        check (band.isVisible() && band.words() == "Live plays this line up to 16 ms late.", "Live warns of a drawn bend: " + band.words().toStdString());
         for (int i = 0; i < 200; ++i)
             panel.refresh();
         check (band.isVisible(), "for long enough to do something about it");
@@ -410,6 +410,22 @@ int main (int argc, char** argv)
             panel.refresh();
         moveTo (0.35f);
         check (band.isVisible(), "back in Live, it warns again");
+        {
+            // On a track that you play through, buffers are small, and it is hardly late at all.
+            auto a = tone (1.1, 2, 220.0);
+            run (p, a, 64);
+            for (int i = 0; i < 600; ++i)
+                panel.refresh();
+            check (! band.isVisible(), "a warning goes away after a while");
+            set (p, ids::pedal, 0.36f);
+            a = tone (0.02, 2, 220.0);
+            run (p, a, 64);
+            panel.refresh();
+            check (! band.isVisible() && pedal.note().startsWith ("Pedal"), "with buffers of 64, there is nothing to warn of");
+            moveTo (0.37f);
+            moveTo (0.38f);
+        }
+        check (band.isVisible(), "with longer ones, there is again");
         button (*editor, "Close")->onClick();
         moveTo (0.4f);
         check (! band.isVisible() && pedal.note().contains ("late in Live"), "until it is closed. A small note stays");

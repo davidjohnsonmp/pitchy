@@ -74,6 +74,8 @@ public:
     bool isExact() const noexcept { return exact->load (std::memory_order_relaxed) > 0.5f && ! movedByHand.load (std::memory_order_relaxed); }
     // How well the host has been seen to pass a drawn line on, and how far apart it says where the line is, in samples.
     pitchy::Told lineIsTold() const noexcept { return told.load (std::memory_order_relaxed); }
+    // How late Live follows a drawn line, at most, in milliseconds. With the small buffers of a track that you play through, that is next to nothing.
+    double lateInLive() const noexcept { return 1500.0 * lately.load (std::memory_order_relaxed) / juce::jmax (1.0, rate.load (std::memory_order_relaxed)); }
     // What the host has said about the pedal lately, move by move. For finding out why a drawn line isn't followed.
     juce::String automationReport() const;
 
@@ -135,8 +137,9 @@ private:
     static constexpr juce::uint32 mostHeard = 400;
     std::array<Heard, mostHeard> heard;
     std::atomic<juce::uint32> heardCount { 0 }, blockCount { 0 }, shortCount { 0 };
-    std::atomic<int> longest { 0 };
-    int lastLength = 0;
+    std::atomic<int> longest { 0 }, lately { 0 };   // the longest block so far, and in the last half a second or so
+    std::atomic<double> rate { 48000.0 };
+    int lastLength = 0, half = 0, halfLongest = 0;
     float lastPedal = 0.0f;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (Processor)

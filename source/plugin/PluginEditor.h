@@ -205,7 +205,7 @@ private:
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> bypassAttachment, exactAttachment;
     enum Warning { none = 0, lateInLive = 1, toldRoughly = 2 };     // a bit each, for Processor::notesClosed
     Warning warning = none;
-    double warnFor = 0.0;                   // seconds left to show it
+    double warnFor = 0.0, latest = 0.0;     // seconds left to show it, and how many milliseconds it speaks of
     double noteFor = 0.0, olderFor = 0.0, copiedFor = 0.0;  // seconds left to show a message
     double shown = 0.0;                     // when the last picture was made, by the screen's clock
     int missed = 0;
