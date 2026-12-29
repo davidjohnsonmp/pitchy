@@ -106,6 +106,22 @@ void Look::drawButtonText (juce::Graphics& g, juce::TextButton& b, bool, bool)
     write (g, b.getButtonText().toUpperCase(), b.getLocalBounds().toFloat(), spaced (13.5f, true, 0.05f), juce::Justification::centred);
 }
 
+// A square that is filled when it is on.
+void Look::drawToggleButton (juce::Graphics& g, juce::ToggleButton& b, bool over, bool)
+{
+    const auto area = b.getLocalBounds().toFloat();
+    const auto square = juce::Rectangle<float> (15.0f, 15.0f).withCentre ({ area.getX() + 9.0f, area.getCentreY() });
+    g.setColour (over ? hover : white);
+    g.fillRect (square);
+    g.setColour (black);
+    g.drawRect (square, 1.0f);
+    if (b.getToggleState())
+        g.fillRect (square.reduced (3.5f));
+    write (g, b.getButtonText(), area.withTrimmedLeft (25.0f), font (15.5f), juce::Justification::centredLeft);
+    if (b.hasKeyboardFocus (false))
+        g.drawRect (area, 1.0f);
+}
+
 void Look::fillTextEditorBackground (juce::Graphics& g, int w, int h, juce::TextEditor&)
 {
     g.setColour (white);
@@ -174,7 +190,13 @@ Choices::Choices (juce::AudioProcessorValueTreeState& state, const char* id, juc
     {
         auto* row = rows.add (new Row (*this, name));
         const int index = first + rows.size() - 1;
-        row->onClick = [this, index] { attachment.setValueAsCompleteGesture ((float) index); };
+        row->setToggleable (true);      // so that VoiceOver says which one is chosen
+        // VoiceOver switches a button that is on off again, so put the marks right whatever happened.
+        row->onClick = [this, index]
+        {
+            attachment.setValueAsCompleteGesture ((float) index);
+            show (index);
+        };
         addAndMakeVisible (row);
     }
     attachment.sendInitialUpdate();
@@ -214,6 +236,60 @@ void Choices::resized()
         rows[i]->setBounds (8, heading + i * rowHeight, getWidth() - 16, rowHeight);
 }
 
+// Notice --------------------------------------------------------------------
+
+Notice::Notice()
+{
+    addAndMakeVisible (button);
+    addAndMakeVisible (cross);
+    button.onClick = [this] { if (onButton) onButton(); };
+    cross.onClick = [this] { if (onClose) onClose(); };
+    cross.setTooltip ("Closes this for good, in this project.");
+    for (juce::Button* b : { (juce::Button*) &button, (juce::Button*) &cross })
+        b->setWantsKeyboardFocus (true);
+    setVisible (false);
+}
+
+void Notice::say (const juce::String& words, const juce::String& more, const juce::String& name)
+{
+    if (text == words)
+        return;
+    text = words;
+    setTooltip (more);
+    button.setButtonText (name);
+    button.setVisible (name.isNotEmpty());
+    setVisible (words.isNotEmpty());
+    if (words.isNotEmpty())
+        juce::AccessibilityHandler::postAnnouncement (words + " " + more, juce::AccessibilityHandler::AnnouncementPriority::medium);
+    resized();
+    repaint();
+}
+
+void Notice::Cross::paintButton (juce::Graphics& g, bool over, bool)
+{
+    const auto area = getLocalBounds().toFloat();
+    const auto at = juce::Rectangle<float> (10.0f, 10.0f).withCentre (area.getCentre());
+    g.setColour (over || hasKeyboardFocus (false) ? white : rule);
+    g.drawLine ({ at.getTopLeft(), at.getBottomRight() }, 1.5f);
+    g.drawLine ({ at.getBottomLeft(), at.getTopRight() }, 1.5f);
+    if (hasKeyboardFocus (false))
+        g.drawRect (area.reduced (4.0f), 1.0f);
+}
+
+void Notice::paint (juce::Graphics& g)
+{
+    g.fillAll (black);
+    g.setColour (white);
+    write (g, text, getLocalBounds().toFloat().withTrimmedLeft (12.0f).withRight ((float) (button.isVisible() ? button : (juce::Component&) cross).getX()), font (16.0f), juce::Justification::centredLeft);
+}
+
+void Notice::resized()
+{
+    auto area = getLocalBounds();
+    cross.setBounds (area.removeFromRight (area.getHeight()));
+    button.setBounds (area.removeFromRight (120).reduced (0, 4));
+}
+
 // Pedal ---------------------------------------------------------------------
 
 namespace
@@ -221,18 +297,65 @@ namespace
 constexpr float lineLeft = 18.0f, lineTop = 112.0f, lineFoot = 44.0f, labelWidth = 138.0f, thumbSize = 24.0f;
 }
 
+void Trail::reset (float place)
+{
+    pedal = place;
+    round.fill (place);
+    spare = 0.0;
+    steps = 0;
+    resting = 1.0e9;
+    marks.assign ((size_t) std::ceil ((length + late) / spacing) + 2, { place, 0.0f });
+}
+
+void Trail::advance (double seconds, float place)
+{
+    seconds = juce::jlimit (0.0, length + late, seconds);
+    resting = juce::approximatelyEqual (place, pedal) ? resting + seconds : 0.0;
+    static const float follow = 1.0f - (float) std::exp (-step / pen);
+    const int count = (int) ((spare + seconds) / step);
+    for (int i = 1; i <= count; ++i)
+    {
+        float towards = pedal + (place - pedal) * (float) i / (float) count;
+        for (auto& r : round)
+            towards = r += follow * (towards - r);
+        if (++steps * step >= spacing - 0.5 * step)
+        {
+            marks.pop_front();
+            marks.push_back (mark());
+            steps = 0;
+        }
+    }
+    spare += seconds - count * step;
+    pedal = place;
+}
+
+std::vector<Trail::Point> Trail::points() const
+{
+    std::vector<Point> all;
+    all.reserve (marks.size() + 1);
+    double age = spare + steps * step + spacing * (double) (marks.size() - 1);
+    for (const auto& m : marks)
+    {
+        all.push_back ({ age, m.place, m.slope });
+        age -= spacing;
+    }
+    if (steps > 0)
+        all.push_back ({ spare, mark().place, mark().slope });
+    return all;
+}
+
 Pedal::Pedal (juce::AudioProcessorValueTreeState& s)
-    : state (s),
-      pedalAttachment (*s.getParameter (ids::pedal), [this] (float v) { pedal = v; repaint(); }),
+    : pedalAttachment (*s.getParameter (ids::pedal), [this] (float v)
+      {
+          pedal = v;
+          repaint();
+          if (hasKeyboardFocus (false))
+              if (auto* handler = getAccessibilityHandler())
+                  handler->notifyAccessibilityEvent (juce::AccessibilityEvent::valueChanged);
+      }),
       settingAttachment (*s.getParameter (ids::setting), [this] (float v)
       {
-          const bool wasLevel = isLevel();
           index = juce::jlimit (0, pitchy::settingCount - 1, juce::roundToInt (v));
-          if (wasLevel != isLevel() || line.empty())
-          {
-              drawn = valueAt (pedal);
-              line.assign ((size_t) length, drawn);
-          }
           finishTyping (false);
           repaint();
       })
@@ -242,8 +365,7 @@ Pedal::Pedal (juce::AudioProcessorValueTreeState& s)
     setMouseCursor (juce::MouseCursor::UpDownResizeCursor);
     settingAttachment.sendInitialUpdate();
     pedalAttachment.sendInitialUpdate();
-    drawn = valueAt (pedal);
-    line.assign ((size_t) length, drawn);
+    line.reset (pedal);
 }
 
 Pedal::~Pedal() { entry.reset(); }
@@ -260,17 +382,51 @@ float Pedal::heightOf (float value) const
 juce::Point<float> Pedal::thumb() const { return { (float) getWidth() - labelWidth - thumbSize * 0.5f, heightOf (valueAt (pedal)) }; }
 juce::Rectangle<float> Pedal::numberArea() const { return { 18.0f, 14.0f, 330.0f, 48.0f }; }
 
-void Pedal::tick()
+void Pedal::tick (double seconds)
 {
-    // The line takes corners the way a foot would.
-    drawn += 0.55f * (valueAt (pedal) - drawn);
-    if (std::abs (drawn - valueAt (pedal)) < 0.002f)
-        drawn = valueAt (pedal);
-    const bool flat = juce::approximatelyEqual (line.front(), drawn) && std::all_of (line.begin(), line.end(), [this] (float v) { return juce::approximatelyEqual (v, line.front()); });
-    line.push_back (drawn);
-    line.pop_front();
-    if (! flat)
+    rested = juce::approximatelyEqual (lastPedal, pedal) ? rested + seconds : 0.0;
+    lastPedal = pedal;
+    line.advance (seconds, pedal);
+    if (! line.still())
         repaint();
+}
+
+float Pedal::trailSpeed() const { return (thumb().x - lineLeft) / (float) Trail::length; }
+
+juce::Path Pedal::trail() const
+{
+    // The pen is late, and is drawn that much to the left, so that the line shows when you did what. The square covers the
+    // piece in between. Each piece is a curve that depends on its own two ends only.
+    const auto at = thumb();
+    const float speed = trailSpeed(), up = heightOf (valueAt (0.0f)), down = heightOf (valueAt (1.0f));
+    const auto points = line.points();
+    juce::Path path;
+    const auto piece = [&path] (juce::Point<float> a, float slopeA, juce::Point<float> b, float slopeB)
+    {
+        const float third = (b.x - a.x) / 3.0f;
+        juce::Point<float> c { a.x + third, a.y + slopeA * third }, d { b.x - third, b.y - slopeB * third };
+        if (b.x <= lineLeft)
+            return;
+        if (a.x < lineLeft)
+        {
+            // The paper ends within this piece. Keep the right-hand part of the same curve.
+            const float cut = (lineLeft - a.x) / (b.x - a.x);
+            const auto ab = a + (c - a) * cut, bc = c + (d - c) * cut, cd = d + (b - d) * cut, abc = ab + (bc - ab) * cut, bcd = bc + (cd - bc) * cut;
+            a = abc + (bcd - abc) * cut;
+            c = bcd;
+            d = cd;
+        }
+        if (path.isEmpty())
+            path.startNewSubPath (a);
+        path.cubicTo (c, d, b);
+    };
+    const auto placeOf = [&] (const Trail::Point& p) { return juce::Point<float> { at.x - speed * (float) (p.age + Trail::late), up + (down - up) * p.place }; };
+    const float slope = (down - up) / speed;
+    for (size_t k = 0; k + 1 < points.size(); ++k)
+        piece (placeOf (points[k]), slope * points[k].slope, placeOf (points[k + 1]), slope * points[k + 1].slope);
+    const auto pen = placeOf (points.back());
+    piece (pen, slope * points.back().slope, at, (at.y - pen.y) / (at.x - pen.x));
+    return path;
 }
 
 void Pedal::paint (juce::Graphics& g)
@@ -287,7 +443,7 @@ void Pedal::paint (juce::Graphics& g)
     // What you will hear.
     if (entry == nullptr)
     {
-        const auto words = describePedal (index, pedal);
+        const auto words = describePedal (index, sounding());
         const auto number = isLevel() ? words.upToFirstOccurrenceOf ("%", false, false) : words.upToFirstOccurrenceOf (" ", false, false).replaceCharacter ('-', 0x2212);
         const auto big = font (43.0f);
         g.setColour (bypassed ? grey : black);
@@ -319,35 +475,8 @@ void Pedal::paint (juce::Graphics& g)
         label (intervalName (setting().toeDown), down);
     }
 
-    // One smooth line, drawn by the pedal. Corners are rounded off, less so near the square,
-    // where the line has to meet it.
-    constexpr int every = 4, rounding = 9, newest = length - 1;
-    const auto smooth = [this] (int i)
-    {
-        const int reach = juce::jmin (rounding, newest - i);
-        float sum = 0.0f, weight = 0.0f;
-        for (int d = -reach; d <= reach; ++d)
-        {
-            const float k = 0.5f + 0.5f * std::cos (juce::MathConstants<float>::pi * (float) d / (float) (reach + 1));
-            sum += k * line[(size_t) juce::jmax (0, i + d)];
-            weight += k;
-        }
-        return sum / weight;
-    };
-    std::vector<juce::Point<float>> p;
-    const float step = (at.x - lineLeft) / (float) newest;
-    for (int i = 0; i < newest; i += every)
-        p.push_back ({ lineLeft + step * (float) i, heightOf (smooth (i)) });
-    p.push_back ({ at.x, at.y });
-    juce::Path path;
-    path.startNewSubPath (p[0]);
-    for (size_t k = 0; k + 1 < p.size(); ++k)
-    {
-        const auto before = p[k == 0 ? 0 : k - 1], after = p[juce::jmin (p.size() - 1, k + 2)];
-        path.cubicTo (p[k] + (p[k + 1] - before) / 6.0f, p[k + 1] - (after - p[k]) / 6.0f, p[k + 1]);
-    }
     g.setColour (bypassed ? rule : black);
-    g.strokePath (path, juce::PathStrokeType (2.5f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+    g.strokePath (trail(), juce::PathStrokeType (2.5f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
 
     const float grow = isMouseOverOrDragging() ? 2.0f : 0.0f;
     g.setColour (bypassed ? grey : black);
@@ -424,6 +553,7 @@ void Pedal::startTyping()
     entry->setFont (font (34.0f));
     entry->setJustification (juce::Justification::centredLeft);
     entry->setIndents (8, 0);
+    entry->setTitle (isLevel() ? "Level" : "Semitones");
     entry->setInputRestrictions (7, "+-0123456789.,%");
     const auto words = describePedal (index, pedal);
     entry->setText (isLevel() ? words : words.upToFirstOccurrenceOf (" ", false, false), false);
@@ -459,7 +589,7 @@ std::unique_ptr<juce::AccessibilityHandler> Pedal::createAccessibilityHandler()
         explicit Value (Pedal& p) : owner (p) {}
         bool isReadOnly() const override { return false; }
         double getCurrentValue() const override { return owner.pedal; }
-        juce::String getCurrentValueAsString() const override { return describePedal (owner.index, owner.pedal); }
+        juce::String getCurrentValueAsString() const override { return describePedal (owner.index, owner.sounding()); }
         void setValue (double v) override { owner.pedalAttachment.setValueAsCompleteGesture (juce::jlimit (0.0f, 1.0f, (float) v)); }
         void setValueAsString (const juce::String& t) override { setValue (parsePedal (owner.index, t, owner.pedal)); }
         AccessibleValueRange getRange() const override { return { { 0.0, 1.0 }, 0.01 }; }
@@ -481,9 +611,8 @@ Panel::Panel (Processor& p)
       {
           const bool isStudio = v > 0.5f;
           if (studio.getToggleState() != isStudio)
-              noteTicks = 240;
-          live.setToggleState (! isStudio, juce::dontSendNotification);
-          studio.setToggleState (isStudio, juce::dontSendNotification);
+              noteFor = 20.0;
+          markTiming (isStudio);
       }),
       tips (this, 600)
 {
@@ -493,29 +622,50 @@ Panel::Panel (Processor& p)
     for (auto* c : { &bend, &harmony, &detune, &sound })
         addAndMakeVisible (*c);
     addAndMakeVisible (pedal);
+    pedal.setExplicitFocusOrder (1);    // the first stop for the Tab key
+    addAndMakeVisible (exactNotes);
+    addChildComponent (notice);
+    notice.onButton = [this] { useStudio(); };
+    notice.onClose = [this]
+    {
+        processor.notesClosed |= (int) warning;
+        warnFor = 0.0;
+        refresh (0.0);
+    };
+    exactNotes.setWantsKeyboardFocus (true);
+    exactNotes.setTooltip ("Where the line in Logic is flat, you hear the nearest semitone: draw it at 6.9 and it plays 7. What rises or falls stays as you drew it. What you set by hand in this window does too.");
+    exactAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (p.parameters(), ids::exact, exactNotes);
     for (auto* b : { &live, &studio, &bypass })
     {
         b->setWantsKeyboardFocus (true);
+        b->setToggleable (true);
         addAndMakeVisible (*b);
     }
 
-    sound.setRowTooltips ({ "The familiar bend. Best for single notes; chords stutter a little, as they do on a pedal.",
-                            "Bends every string on its own, so chords stay clean.",
-                            "Like the first pedals: darker and rougher, wobbly on chords." });
-    live.setTooltip ("Quick enough to play through. Your bent note follows a few milliseconds behind, as on a pedal.");
-    studio.setTooltip ("For recorded tracks. Cleanest, and exactly on time. Too slow to play through.");
+    sound.setRowTooltips ({ "The one to start with. Adapts to what you play, from a fast line to a chord.",
+                            "Always listens long enough for a full chord. Fast lines smear a little.",
+                            "After descriptions of the first pedals: darker and rougher, wobbly on chords." });
+    live.setTooltip ("For playing through. A bent note follows 3 to 5 ms behind on high single notes, and up to 30 ms on low strings and chords. On a track that only plays back, drawn bends land late.");
+    studio.setTooltip ("For recorded tracks. The cleaner of the two, and drawn bends land where you drew them, once Logic is set up for it: see the manual. Too slow to play through.");
     bypass.setTooltip ("Switches the pedal off. You can automate this, like stepping on the switch.");
 
     live.setConnectedEdges (juce::Button::ConnectedOnRight);
     studio.setConnectedEdges (juce::Button::ConnectedOnLeft);
-    live.onClick = [this] { timing.setValueAsCompleteGesture (0.0f); };
-    studio.onClick = [this] { timing.setValueAsCompleteGesture (1.0f); };
+    live.onClick = [this]
+    {
+        timing.setValueAsCompleteGesture (0.0f);
+        markTiming (false);
+    };
+    studio.onClick = [this] { useStudio(); };
     bypass.setClickingTogglesState (true);
     bypassAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (p.parameters(), ids::bypass, bypass);
     timing.sendInitialUpdate();
-    noteTicks = 0;
+    noteFor = 0.0;
+    if (processor.cameFromLive.exchange (false))
+        olderFor = 30.0;
 
     refresh();
+    screen = { this, [this] (double now) { frame (now); } };
     startTimerHz (40);
 }
 
@@ -525,22 +675,99 @@ Panel::~Panel()
     setLookAndFeel (nullptr);
 }
 
-void Panel::refresh()
+void Panel::useStudio()
 {
-    pedal.tick();
+    timing.setValueAsCompleteGesture (1.0f);
+    markTiming (true);
+}
+
+void Panel::markTiming (bool isStudio)
+{
+    live.setToggleState (! isStudio, juce::dontSendNotification);
+    studio.setToggleState (isStudio, juce::dontSendNotification);
+}
+
+void Panel::frame (double now)
+{
+    // Move the line once for each picture that the screen shows, and as far as the time that has passed. Sixty a second will do.
+    missed = 0;
+    if (shown > 0.0 && now - shown < 0.012)
+        return;
+    if (shown > 0.0)
+        refresh (now - shown);
+    shown = now;
+}
+
+void Panel::timerCallback()
+{
+    // Only if the screen has stopped asking for pictures.
+    if (++missed > 4)
+    {
+        shown = 0.0;
+        refresh();
+    }
+}
+
+// What to say about the line that Logic is playing, in the black band. It stays for a while after the line has ended.
+void Panel::warn (bool automated, double seconds)
+{
+    const double late = processor.lateInLive();
+    const auto now = ! automated ? none : (live.getToggleState() ? (late > 5.0 ? lateInLive : none) : (processor.lineIsTold() == pitchy::Told::onceABlock ? toldRoughly : none));
+    if (now != none && (processor.notesClosed.load() & (int) now) == 0)
+    {
+        latest = warning == now ? juce::jmax (latest, late) : late;
+        warning = now;
+        warnFor = 12.0;
+    }
+    warnFor = juce::jmax (0.0, warnFor - seconds);
+    if (warnFor <= 0.0 || live.getToggleState() != (warning == lateInLive))
+        warning = none;
+    if (warning == lateInLive)
+        notice.say ("Live plays this line up to " + juce::String (juce::roundToInt (latest)) + " ms late.", "Live can't know where a line is going, so it follows a buffer behind. Studio works 0.1 seconds late, which Logic makes up for, and plays the line where you drew it.", "Use Studio");
+    else if (warning == toldRoughly)
+        notice.say ("Exact jumps need Sample Accurate Automation in Logic.", "Choose Logic Pro > Settings > Audio > General, and set it to Volume, Pan, Sends, Plug-in Parameters. Until then, Logic only says where the line is once a buffer.", {});
+    else
+        notice.say ({}, {}, {});
+}
+
+void Panel::refresh (double seconds)
+{
+    const float onRamp = processor.positionOnRamp();
+    const bool automated = processor.isPedalAutomated();
+    pedal.follow (automated && onRamp >= 0.0f ? onRamp : processor.parameters().getRawParameterValue (ids::pedal)->load());
+    pedal.setExact (processor.isExact());
+    pedal.tick (seconds);
+    exactNotes.setVisible (processor.parameters().getRawParameterValue (ids::setting)->load() < (float) firstOf (pitchy::Group::detune) - 0.5f);
+    warn (automated, seconds);
     const bool off = bypass.getToggleState();
     pedal.setBypassed (off);
-    if (noteTicks > 0)
-        --noteTicks;
+    noteFor = juce::jmax (0.0, noteFor - seconds);
+    olderFor = juce::jmax (0.0, olderFor - seconds);
+    copiedFor = juce::jmax (0.0, copiedFor - seconds);
     juce::String message;
-    if (off)
-        message = "Bypassed";
-    else if (noteTicks > 0)
+    bool matters = true;
+    if (copiedFor > 0.0)
+        message = "Automation report copied";
+    else if (noteFor > 0.0)
         message = "Now stop and start playback once";
+    else if (off)
+        message = "Bypassed";
+    else if (olderFor > 0.0 && studio.getToggleState())
+        message = "Now in Studio. To play live, press Live";
+    else if (live.getToggleState() && automated && warning == none && processor.lateInLive() > 5.0)
+        message = "Drawn bends are late in Live. Use Studio";
     else if (pedal.position() <= 0.0f)
+    {
         message = "Drag the square to bend";
+        matters = false;
+    }
     else
+    {
         message = "Pedal " + juce::String (juce::roundToInt (pedal.position() * 100.0f)) + "%";
+        matters = false;
+    }
+    if (matters && message != pedal.note())
+        juce::AccessibilityHandler::postAnnouncement (message, juce::AccessibilityHandler::AnnouncementPriority::medium);
     pedal.setMessage (message);
 }
 
@@ -552,7 +779,17 @@ void Panel::paint (juce::Graphics& g)
     write (g, "PITCHY", { 28.0f, 20.0f, 300.0f, 34.0f }, wordmark, juce::Justification::centredLeft);
     const float used = juce::GlyphArrangement::getStringWidth (wordmark, "PITCHY");
     g.setColour (grey);
-    write (g, "by hiccup audio", { 28.0f + used + 12.0f, 21.5f, 200.0f, 34.0f }, font (17.0f), juce::Justification::centredLeft);
+    write (g, "by hiccup audio  " JucePlugin_VersionString, { 28.0f + used + 12.0f, 21.5f, 260.0f, 34.0f }, font (17.0f), juce::Justification::centredLeft);
+}
+
+// Option-click the version for a report on the automation, to paste wherever it can be looked into.
+void Panel::mouseDown (const juce::MouseEvent& e)
+{
+    if (! e.mods.isAltDown() || ! juce::Rectangle<int> (28, 20, 330, 36).contains (e.getPosition()))
+        return;
+    juce::SystemClipboard::copyTextToClipboard (processor.automationReport());
+    copiedFor = 5.0;
+    refresh (0.0);
 }
 
 void Panel::resized()
@@ -566,6 +803,8 @@ void Panel::resized()
     harmony.setBounds (left + narrow + gap, top, wide, Choices::heightFor (9));
     sound.setBounds (harmony.getX(), harmony.getBottom() + gap, wide, Choices::heightFor (3));
     pedal.setBounds (harmony.getRight() + gap, top, width - left - harmony.getRight() - gap, detune.getBottom() - top);
+    exactNotes.setBounds (pedal.getX() + 16, pedal.getBottom() - 34, 210, 24);
+    notice.setBounds (pedal.getX() + 18, pedal.getY() + 64, pedal.getWidth() - 36, 32);
 }
 
 // Editor --------------------------------------------------------------------
@@ -574,7 +813,7 @@ Editor::Editor (Processor& p) : AudioProcessorEditor (p), owner (p), panel (p)
 {
     addAndMakeVisible (panel);
     limits.setFixedAspectRatio ((double) Panel::width / Panel::height);
-    limits.setSizeLimits (Panel::width * 3 / 4, Panel::height * 3 / 4, Panel::width * 2, Panel::height * 2);
+    limits.setSizeLimits (Panel::width * 9 / 10, Panel::height * 9 / 10, Panel::width * 2, Panel::height * 2);
     setConstrainer (&limits);
     setResizable (true, true);
     const float scale = owner.windowScale.load();
