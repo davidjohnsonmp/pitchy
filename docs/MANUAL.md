@@ -1,6 +1,6 @@
 # Pitchy: manual
 
-For Pitchy 1.1.0 on a Mac with Logic Pro. Pitchy bends notes and whole chords up two octaves or down three, adds a harmony that moves with a pedal, and detunes.
+For Pitchy 1.2.0 on a Mac with Logic Pro. Pitchy bends notes and whole chords up two octaves or down three, adds a harmony that moves with a pedal, and detunes.
 
 - **New to Pitchy:** read sections 1 and 2.
 - **You want to play through it now:** read sections 1 and 5.
@@ -14,7 +14,7 @@ You need macOS 10.15 or later, and an administrator's password.
 
 This installer is not signed with a paid Apple Developer ID, so macOS cannot check who made it and stops it at first. Continue only if you downloaded it from the [Releases page](https://github.com/davidjohnsonmp/Pitchy/releases).
 
-1. On the Releases page, choose **Pitchy v1.1.0**, not the one called **latest build**. Under **Assets**, download `Pitchy-1.1.0-macOS.pkg`.
+1. On the Releases page, choose **Pitchy v1.2.0**, not the one called **latest build**. Under **Assets**, download `Pitchy-1.2.0-macOS.pkg`.
 2. Double-click it. When macOS says that it cannot check the file for malicious software, click **Done**, not **Move to Bin**.
 3. Within an hour, choose **Apple menu > System Settings > Privacy & Security** and scroll down to **Security**. On macOS 12 or earlier, choose **Apple menu > System Preferences > Security & Privacy > General**.
 4. Beside the name of the installer, click **Open Anyway** (some versions of macOS show **Open** first). Enter your login password.
@@ -38,9 +38,11 @@ The height in the box is the pitch. For a bend upwards, the pedal rests at the b
 
 1. Press **A** to show automation.
 2. A small menu appears at the left of the track. It usually says **Volume**. Click it and choose **Pitchy > Pedal**.
-3. Click the line where the bend starts, to make a point. Click again where it ends. Drag the second point up. Each point shows the bend that you will hear, such as `+7.0 semitones`.
+3. Click the line where the bend starts, to make a point. Click again where it ends. Drag the second point up. Each point shows how far it bends, such as `+7.0 semitones`.
 
 The bottom of the lane is the pedal at rest, and the top is the pedal fully pressed. **This is also true for bends down:** to bend down, draw the line up. In Pitchy's window, the square then moves down.
+
+**You don't have to hit a note exactly.** With **Exact notes on flat parts** ticked in Pitchy's window, a line that is flat at 6.9 semitones plays 7, and one that is flat at 7.2 does too. What rises or falls stays as you drew it, however slow or quick. Untick the box if you want quarter tones. A new Pitchy starts with the box ticked. In a project from before version 1.2 it is not, so that the project sounds as it did.
 
 **To play the line by hand instead,** click **Read** at the left of the track and choose **Touch**. Press play and drag the square. When you let go, the pedal returns to the line that was there before. **Latch** keeps it where you left it. When you have finished, choose **Read** again.
 
@@ -51,6 +53,8 @@ The bottom of the lane is the pedal at rest, and the top is the pedal fully pres
 
 If you cannot see them, turn on **Logic Pro > Settings > Advanced > Enable Complete Features**.
 
+If Logic says only now and then where the line is, Pitchy notices after a few jumps, and tells you in a black band. The cross closes it for good in this project.
+
 ## 4. The controls
 
 | Control | What it does |
@@ -59,6 +63,7 @@ If you cannot see them, turn on **Logic Pro > Settings > Advanced > Enable Compl
 | **Harmony** | Your note stays, and a second one joins it. You hear the second note even with the pedal at rest. In **5th to 6th up**, for example, it is a 5th above yours at rest and a 6th above with the pedal fully pressed. |
 | **Detune** | Mixes in a copy that is slightly flat: 4 cents for **Shallow**, 30 for **Deep**. The pedal sets how much of it you hear. |
 | **Sound** | **Classic** adapts to what you play. **Chords** always listens long enough for a full chord, which softens fast lines. **1989** is darker and rougher, and colours your own note too. |
+| **Exact notes on flat parts** | Where a drawn line is flat, you hear the nearest semitone. See section 3. What you set by hand in the window sounds as you set it. |
 | **Studio** | For recorded tracks. It works 0.1 seconds late, which Logic makes up for. |
 | **Live** | For playing through. See section 5. |
 | **Bypass** | Switches the pedal off. |
@@ -80,19 +85,22 @@ With the pedal at rest, Classic and Chords pass your own note on with no added d
 
 | What you play | How far behind |
 | --- | --- |
-| High single notes | about 7 ms |
-| Single notes in the middle of the neck | about 16 ms |
-| Low strings and chords | about 32 ms |
+| High single notes, from the 12th fret of the top strings | 3 to 5 ms |
+| Single notes in the middle of the neck | 5 to 12 ms |
+| Single notes on the low strings | 12 to 25 ms |
+| Chords | 13 to 30 ms, least on small bends down |
 
-Your interface and Logic's buffer add their own delay to this. Move the pedal by hand in Live. Drawn bends land late there, by up to a buffer.
+Your interface and Logic's buffer add their own delay to this.
+
+Move the pedal by hand in Live. Drawn bends land late there, by up to a buffer. When Live meets a drawn line, a black band says so. **Use Studio** in that band changes over: then stop and start playback once.
 
 ## 6. If you used Pitchy 1.0
 
-Version 1.1 replaces it in every project.
+Version 1.2 replaces it in every project. There was no version 1.1.
 
 - **Old projects open in Studio.** If you play through Pitchy, press **Live**, then start playback once and stop it.
-- **Classic and Chords work in a new way,** so an old project will not come out exactly the same. If you need a finished track to stay as it is, export it as audio before you install 1.1.
-- **In Live, low strings and chords follow later than in 1.0:** about 32 ms, where it was 5 to 18.
+- **Classic and Chords work in a new way,** so an old project will not come out exactly the same. If you need a finished track to stay as it is, export it as audio before you install 1.2.
+- **In Live, high single notes follow sooner than in 1.0, and low strings and chords later:** up to 30 ms, where it was 6 to 17.
 
 The [changelog](../CHANGELOG.md) has the rest.
 
@@ -100,9 +108,10 @@ The [changelog](../CHANGELOG.md) has the rest.
 
 - Pitchy has been measured with synthetic strings and one public guitar recording. It has not been compared with a real pedal or with any other plug-in.
 - Wide bends of low chords in **Live** are the hardest case, and the least clean.
-- In **Live**, the bent note jumps by up to 32 ms when the pedal leaves rest or comes back to it.
+- In **Live**, the bent note jumps by up to 30 ms when the pedal leaves rest or comes back to it.
 - Very soft picks in fast lines are sometimes missed. Their attack comes out softer.
-- If **Sample Accurate Automation** is off, very quick movements in a drawn line are not followed exactly.
+- If **Sample Accurate Automation** is off, jumps and very quick movements in a drawn line are not followed exactly.
+- With **Exact notes on flat parts**, a line counts as flat if it rises or falls by less than a semitone in three seconds.
 - 1989 is up to 24 cents flat on low notes three octaves down, where little of the note itself is left to hear.
 
 ## 8. If something goes wrong
@@ -112,6 +121,8 @@ The [changelog](../CHANGELOG.md) has the rest.
 | Pitchy is not in Logic's list | Quit Logic and open it again. Then look in **Logic Pro > Settings > Plug-in Manager**, under Hiccup Audio. |
 | Everything is late while you play | Press **Live**, then start playback once and stop it. |
 | Drawn bends come late | Press **Studio**, then start playback once and stop it. If you are already in **Studio**, check the two settings in section 3. |
+| They still don't land where you drew them | Play the part. Then hold **Option** and click the version number at the top of Pitchy's window. That copies a report of what Logic has said about the pedal. Paste it into an [issue](https://github.com/davidjohnsonmp/Pitchy/issues). |
+| A bend plays a note that you did not draw | Untick **Exact notes on flat parts**. |
 | The square does not stay where you put it | The track has a drawn line, which moves it. Choose **Touch** instead of **Read**, or delete the line. |
 | You hear no bend | Check that **Bypass** is off, and that the number in the box is not 0.0. |
 

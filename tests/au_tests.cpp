@@ -76,7 +76,7 @@ public:
         return seconds;
     }
 
-    void move (const char* name, float value) { AudioUnitSetParameter (unit, parameters[name], kAudioUnitScope_Global, 0, value, 0); }
+    void move (const char* name, float value, int at = 0) { AudioUnitSetParameter (unit, parameters[name], kAudioUnitScope_Global, 0, value, (UInt32) at); }
     void jump (const char* name, int at, float value)
     {
         AudioUnitParameterEvent e {};
@@ -145,10 +145,10 @@ int main()
         check (std::abs (h.latency() - 4864.0 / rate) < 1.0e-6, "it says how far it is behind, " + text (h.latency() * 1000.0) + " ms");
     }
 
-    enum class Way { everyBlock, cutBlocks, steps, ramps };
-    const char* names[] = { "a value for every block", "blocks cut at the corners", "values sent to the sample", "ramps" };
+    enum class Way { everyBlock, cutBlocks, corners, steps, ramps };
+    const char* names[] = { "a value for every block", "blocks cut at the corners", "values with their place in the block", "values sent to the sample", "ramps" };
     for (const int block : { 128, 1024 })
-        for (const auto way : { Way::everyBlock, Way::cutBlocks, Way::steps, Way::ramps })
+        for (const auto way : { Way::everyBlock, Way::cutBlocks, Way::corners, Way::steps, Way::ramps })
         {
             Host h;
             const double late = h.latency();
@@ -158,8 +158,16 @@ int main()
                     for (const int corner : { start, start + over })
                         if (corner > first && corner < first + count)
                             count = corner - first;
-                if (way == Way::everyBlock || way == Way::cutBlocks)
+                if (way == Way::everyBlock || way == Way::cutBlocks || way == Way::corners)
                     h.move ("Pedal", line (first));
+                if (way == Way::everyBlock || way == Way::cutBlocks)
+                    return;
+                if (way == Way::corners)
+                {
+                    for (const int corner : { start, start + over })
+                        if (corner > first && corner < first + count)
+                            h.move ("Pedal", line (corner), corner - first);
+                }
                 else if (way == Way::steps)
                 {
                     for (int i = start; i <= start + over; i += 48)
@@ -173,6 +181,37 @@ int main()
             for (const double part : { 0.25, 0.5, 0.75 })
                 worst = std::max (worst, 1000.0 * std::abs (timeOf (out, rate, 0.9, 12.0 * part, true) - (start + part * over) / rate - late));
             check (h.ready && worst < 1.0, std::string ("a drawn swoop, ") + names[(int) way] + ", blocks of " + std::to_string (block) + ": within " + text (worst) + " ms");
+        }
+
+    // Jumps, one of them on the edge of a block, and heights that a mouse can't get quite right.
+    for (const int block : { 128, 1024 })
+        for (const bool cut : { true, false })
+        {
+            const std::vector<std::pair<int, float>> jumps { { 0, 0.01f }, { 20147, 0.575f }, { 31001, 0.24f }, { 40960, 0.99f }, { 52345, 0.42f } };   // 0.1, 6.9, 2.9, 11.9 and 5.0 semitones
+            Host h;
+            const double late = h.latency();
+            const auto out = h.play (1.5, block, [&] (int first, int& count)
+            {
+                for (const auto& [at, height] : jumps)
+                {
+                    if (at == first)
+                        h.move ("Pedal", height);
+                    else if (at > first && at < first + count)
+                    {
+                        if (cut)
+                            count = at - first;
+                        else
+                            h.move ("Pedal", height, at - first);
+                    }
+                }
+            });
+            double worst = 0.0;
+            for (size_t i = 1; i < jumps.size(); ++i)
+            {
+                const double when = jumps[i].first / rate + late, from = std::round (12.0 * jumps[i - 1].second), to = std::round (12.0 * jumps[i].second);
+                worst = std::max (worst, 1000.0 * std::abs (timeOf (out, rate, when - 0.02, 0.5 * (from + to), to > from) - when));
+            }
+            check (h.ready && worst < 1.5, std::string ("drawn jumps, ") + names[cut ? 1 : 2] + ", blocks of " + std::to_string (block) + ": within " + text (worst) + " ms");
         }
     {
         Host h;

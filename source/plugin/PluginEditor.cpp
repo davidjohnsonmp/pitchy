@@ -250,16 +250,17 @@ Notice::Notice()
     setVisible (false);
 }
 
-void Notice::say (const juce::String& words, const juce::String& name)
+void Notice::say (const juce::String& words, const juce::String& more, const juce::String& name)
 {
     if (text == words)
         return;
     text = words;
+    setTooltip (more);
     button.setButtonText (name);
     button.setVisible (name.isNotEmpty());
     setVisible (words.isNotEmpty());
     if (words.isNotEmpty())
-        juce::AccessibilityHandler::postAnnouncement (words, juce::AccessibilityHandler::AnnouncementPriority::medium);
+        juce::AccessibilityHandler::postAnnouncement (words + " " + more, juce::AccessibilityHandler::AnnouncementPriority::medium);
     resized();
     repaint();
 }
@@ -279,7 +280,7 @@ void Notice::paint (juce::Graphics& g)
 {
     g.fillAll (black);
     g.setColour (white);
-    write (g, text, getLocalBounds().toFloat().withTrimmedLeft (12.0f), font (16.0f), juce::Justification::centredLeft);
+    write (g, text, getLocalBounds().toFloat().withTrimmedLeft (12.0f).withRight ((float) (button.isVisible() ? button : (juce::Component&) cross).getX()), font (16.0f), juce::Justification::centredLeft);
 }
 
 void Notice::resized()
@@ -720,11 +721,11 @@ void Panel::warn (bool automated, double seconds)
     if (warnFor <= 0.0 || live.getToggleState() != (warning == lateInLive))
         warning = none;
     if (warning == lateInLive)
-        notice.say ("Live plays drawn bends late.", "Use Studio");
+        notice.say ("Live plays drawn bends late.", "Live can't know where a line is going, so it follows up to a buffer behind. Studio works 0.1 seconds late, which Logic makes up for, and plays the line where you drew it.", "Use Studio");
     else if (warning == toldRoughly)
-        notice.say ("Exact jumps need Sample Accurate Automation, in Logic's audio settings.", {});
+        notice.say ("Exact jumps need Sample Accurate Automation in Logic.", "Choose Logic Pro > Settings > Audio > General, and set it to Volume, Pan, Sends, Plug-in Parameters. Until then, Logic only says where the line is once a buffer.", {});
     else
-        notice.say ({}, {});
+        notice.say ({}, {}, {});
 }
 
 void Panel::refresh (double seconds)

@@ -64,11 +64,11 @@ private:
 };
 
 // A black band with something you ought to know, perhaps a button that sees to it, and a cross to close it.
-class Notice final : public juce::Component
+class Notice final : public juce::Component, public juce::SettableTooltipClient
 {
 public:
     Notice();
-    void say (const juce::String& words, const juce::String& button);   // it goes away when there is nothing to say
+    void say (const juce::String& words, const juce::String& more, const juce::String& button);  // it goes away when there is nothing to say
     const juce::String& words() const noexcept { return text; }
     void paint (juce::Graphics&) override;
     void resized() override;

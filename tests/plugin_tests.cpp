@@ -554,6 +554,15 @@ int main (int argc, char** argv)
             run (p, a);
             play ({ { 0.0, 0.0 }, { 8.0, 1.0 } }, 8.0);
             snapshot (*editor, folder.getChildFile ("late.png"));
+            set (p, ids::timing, 1.0f);
+            for (int i = 0; i < 16; ++i)
+            {
+                set (p, ids::pedal, i % 2 == 0 ? 0.0f : 0.5f);
+                auto b = tone (0.032, 2, 220.0);
+                run (p, b);
+                panel.refresh();
+            }
+            snapshot (*editor, folder.getChildFile ("steps.png"));
             p.setPlayHead (nullptr);
             auto b = tone (0.1, 2, 220.0);
             run (p, b);
