@@ -74,7 +74,8 @@ public:
     bool isExact() const noexcept { return exact->load (std::memory_order_relaxed) > 0.5f && ! movedByHand.load (std::memory_order_relaxed); }
     // How well the host has been seen to pass a drawn line on, and how far apart it says where the line is, in samples.
     pitchy::Told lineIsTold() const noexcept { return told.load (std::memory_order_relaxed); }
-    int longestBlock() const noexcept { return longest.load (std::memory_order_relaxed); }
+    // What the host has said about the pedal lately, move by move. For finding out why a drawn line isn't followed.
+    juce::String automationReport() const;
 
     std::atomic<float> windowScale { 1.0f };
     std::atomic<bool> cameFromLive { false };   // a project from 1.0 has just been moved to Studio, and nobody has been told
@@ -121,7 +122,22 @@ private:
     std::atomic<bool> held { false }, movedByHand { false }, playing { false };
     std::atomic<juce::uint32> lastAutomated { 0 };
     std::atomic<pitchy::Told> told { pitchy::Told::unknown };
+
+    // The last few times that the pedal moved. The audio thread writes them down, and the report reads them.
+    struct Heard
+    {
+        double time = 0.0;              // of the block's start, in seconds, by the host's clock
+        int length = 0, before = 0;     // of this block and the one before it
+        float from = 0.0f, to = 0.0f;
+        int events = 0, at = 0, over = 0;   // sent for a moment in the block: how many, and the first of them
+    };
+    void takeDown (const pitchy::Controls&, int length, double time);
+    static constexpr juce::uint32 mostHeard = 400;
+    std::array<Heard, mostHeard> heard;
+    std::atomic<juce::uint32> heardCount { 0 }, blockCount { 0 }, shortCount { 0 };
     std::atomic<int> longest { 0 };
+    int lastLength = 0;
+    float lastPedal = 0.0f;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (Processor)
 };

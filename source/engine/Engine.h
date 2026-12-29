@@ -62,7 +62,6 @@ public:
 
     // How well the host has been seen to pass a drawn line on.
     Told told() const noexcept { return line.told(); }
-    int blockLength() const noexcept { return longestBlock; }   // the longest one so far
 
 private:
     struct Voice

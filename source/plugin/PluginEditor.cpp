@@ -740,9 +740,12 @@ void Panel::refresh (double seconds)
     pedal.setBypassed (off);
     noteFor = juce::jmax (0.0, noteFor - seconds);
     olderFor = juce::jmax (0.0, olderFor - seconds);
+    copiedFor = juce::jmax (0.0, copiedFor - seconds);
     juce::String message;
     bool matters = true;
-    if (noteFor > 0.0)
+    if (copiedFor > 0.0)
+        message = "Automation report copied";
+    else if (noteFor > 0.0)
         message = "Now stop and start playback once";
     else if (off)
         message = "Bypassed";
@@ -774,6 +777,16 @@ void Panel::paint (juce::Graphics& g)
     const float used = juce::GlyphArrangement::getStringWidth (wordmark, "PITCHY");
     g.setColour (grey);
     write (g, "by hiccup audio  " JucePlugin_VersionString, { 28.0f + used + 12.0f, 21.5f, 260.0f, 34.0f }, font (17.0f), juce::Justification::centredLeft);
+}
+
+// Option-click the version for a report on the automation, to paste wherever it can be looked into.
+void Panel::mouseDown (const juce::MouseEvent& e)
+{
+    if (! e.mods.isAltDown() || ! juce::Rectangle<int> (28, 20, 330, 36).contains (e.getPosition()))
+        return;
+    juce::SystemClipboard::copyTextToClipboard (processor.automationReport());
+    copiedFor = 5.0;
+    refresh (0.0);
 }
 
 void Panel::resized()

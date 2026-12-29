@@ -181,6 +181,7 @@ public:
     static constexpr int width = 1000, height = 568;
     void paint (juce::Graphics&) override;
     void resized() override;
+    void mouseDown (const juce::MouseEvent&) override;
     void refresh (double seconds = 0.025);  // since the last time
     Pedal& treadle() noexcept { return pedal; }
     Notice& band() noexcept { return notice; }
@@ -205,7 +206,7 @@ private:
     enum Warning { none = 0, lateInLive = 1, toldRoughly = 2 };     // a bit each, for Processor::notesClosed
     Warning warning = none;
     double warnFor = 0.0;                   // seconds left to show it
-    double noteFor = 0.0, olderFor = 0.0;   // seconds left to show a message
+    double noteFor = 0.0, olderFor = 0.0, copiedFor = 0.0;  // seconds left to show a message
     double shown = 0.0;                     // when the last picture was made, by the screen's clock
     int missed = 0;
     juce::TooltipWindow tips;

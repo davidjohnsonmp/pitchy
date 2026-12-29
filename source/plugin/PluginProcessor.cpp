@@ -117,6 +117,8 @@ void Processor::prepareToPlay (double sampleRate, int)
     const juce::ScopedLock lock (getCallbackLock());
     eventCount = 0;
     unfinished = {};
+    heardCount = blockCount = shortCount = 0;
+    longest = lastLength = 0;
     engine.prepare (sampleRate, juce::jlimit (1, 2, getMainBusNumInputChannels()));
     setLatencySamples (engine.latency (timing->load() > 0.5f ? pitchy::Timing::studio : pitchy::Timing::live));
 }
@@ -148,7 +150,7 @@ void Processor::addEvents (pitchy::Controls& c, int length)
 {
     const int count = eventCount.exchange (0, std::memory_order_acquire);
     int moveCount = 0, switchCount = 0;
-    bool exact = false;
+    bool placed = false;     // somewhere in the block, rather than at its start
     pitchy::Switch now { 0, c.setting, c.sound, c.on };
     const auto turn = [&now] (What what, float value)
     {
@@ -175,7 +177,7 @@ void Processor::addEvents (pitchy::Controls& c, int length)
         if (e.what == movesPedal)
         {
             moves[(size_t) moveCount++] = { e.at, e.over, e.from, e.to };
-            exact = exact || e.at > 0 || e.over > 0;
+            placed = placed || e.at > 0 || e.over > 0;
         }
         else
         {
@@ -186,7 +188,7 @@ void Processor::addEvents (pitchy::Controls& c, int length)
     }
     // A single value for the start of the block says no more than the parameter itself. And a ramp
     // that was sent once, for more than one block, carries on until the host says something else.
-    if (moveCount > 0 && ! exact)
+    if (moveCount > 0 && ! placed)
         moveCount = 0;
     else if (moveCount == 0 && unfinished.over > 0 && juce::approximatelyEqual (unfinished.to, c.pedal))
         moves[(size_t) moveCount++] = unfinished;
@@ -232,14 +234,60 @@ void Processor::render (juce::AudioBuffer<float>& buffer, bool forceBypass)
         c.on = false;
         c.switchCount = 0;
     }
+    double time = 0.0;
     if (const auto* head = getPlayHead())
         if (const auto position = head->getPosition())
+        {
             playing = position->getIsPlaying();
+            time = position->getTimeInSeconds().orFallback (0.0);
+        }
+    takeDown (c, total, time);
 
     float* pointers[2] = { buffer.getWritePointer (0), channels > 1 ? buffer.getWritePointer (1) : nullptr };
     engine.process (pointers, total, c);
     told.store (engine.told(), std::memory_order_relaxed);
-    longest.store (engine.blockLength(), std::memory_order_relaxed);
+}
+
+void Processor::takeDown (const pitchy::Controls& c, int length, double time)
+{
+    ++blockCount;
+    if (length > longest)
+        longest = length;
+    else if (length < longest)
+        ++shortCount;
+    if (c.moveCount > 0 || ! juce::approximatelyEqual (c.pedal, lastPedal))
+    {
+        const auto n = heardCount.load (std::memory_order_relaxed);
+        auto& h = heard[n % mostHeard];
+        h = { time, length, lastLength, lastPedal, c.pedal, c.moveCount, 0, 0 };
+        if (c.moveCount > 0)
+        {
+            h.at = c.moves[0].at;
+            h.over = c.moves[0].over;
+        }
+        heardCount.store (n + 1, std::memory_order_release);
+    }
+    lastPedal = c.pedal;
+    lastLength = length;
+}
+
+juce::String Processor::automationReport() const
+{
+    const auto how = lineIsTold();
+    juce::StringArray lines {
+        "Pitchy " JucePlugin_VersionString ", what " + juce::String (juce::PluginHostType().getHostDescription()) + " has said about the pedal",
+        juce::String (timing->load() > 0.5f ? "Studio" : "Live") + ", " + juce::String (getSampleRate(), 0) + " Hz, blocks of up to " + juce::String (longest.load()) + " samples; " + juce::String (shortCount.load()) + " of " + juce::String (blockCount.load()) + " are shorter",
+        how == pitchy::Told::exactly ? "The line comes to the sample." : (how == pitchy::Told::onceABlock ? "The line comes once a block." : "Not clear yet how the line comes."),
+        "seconds    block  before  pedal from  to      sent for a moment in the block"
+    };
+    const auto count = heardCount.load (std::memory_order_acquire);
+    for (auto i = count > mostHeard ? count - mostHeard : 0; i < count; ++i)
+    {
+        const auto& h = heard[i % mostHeard];
+        lines.add (juce::String (h.time, 5).paddedRight (' ', 11) + juce::String (h.length).paddedRight (' ', 7) + juce::String (h.before).paddedRight (' ', 8) + juce::String (h.from, 5).paddedRight (' ', 12) + juce::String (h.to, 5).paddedRight (' ', 8)
+                   + (h.events > 0 ? juce::String (h.events) + ", the first at " + juce::String (h.at) + " over " + juce::String (h.over) : juce::String ("-")));
+    }
+    return lines.joinIntoString ("\n") + "\n";
 }
 
 void Processor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer&) { render (buffer, false); }
@@ -267,9 +315,9 @@ void Processor::setStateInformation (const void* data, int size)
     // Version 1.0 started out in Live, where a drawn bend can't be on time, and saved no version number.
     if (! tree.hasProperty ("version"))
     {
-        auto timing = tree.getChildWithProperty ("id", ids::timing);
-        cameFromLive = timing.isValid() && (float) timing.getProperty ("value") < 0.5f;
-        timing.setProperty ("value", 1.0f, nullptr);
+        auto saved = tree.getChildWithProperty ("id", ids::timing);
+        cameFromLive = saved.isValid() && (float) saved.getProperty ("value") < 0.5f;
+        saved.setProperty ("value", 1.0f, nullptr);
     }
     // What was drawn by ear before there were exact notes stays as it was.
     if (! tree.getChildWithProperty ("id", ids::exact).isValid())

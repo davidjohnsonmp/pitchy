@@ -444,6 +444,8 @@ int main (int argc, char** argv)
         button (*editor, "Exact notes on flat parts")->setToggleState (false, juce::sendNotificationSync);
         panel.refresh();
         check (is (p, ids::exact, 0.0f) && std::abs (pedal.sounding() - 6.9f / 12.0f) < 0.0001f, "and without them");
+        const auto report = p.automationReport();
+        check (report.contains ("once a block") && report.contains ("blocks of up to 512") && report.contains ("0.50000"), "the automation report says what the host has said");
         button (*editor, "Live")->onClick();
         p.automated (*p.parameters().getParameter (ids::pedal), 0, 48000, 0.5f, 1.0f);
         moveTo (1.0f);
